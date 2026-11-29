@@ -221,9 +221,9 @@ func addEngineFlags(fs *flag.FlagSet) (*stringList, *string, *bool, *bool, *stri
 	fs.BoolVar(allowFileWrite, "allow-fs-write", false, "alias for --allow-file-write")
 	allowExec := fs.Bool("allow-exec", false, "allow arbitrary shell commands in PTY tasks")
 	execSandbox := fs.String("exec-sandbox", "none", "exec boundary: none, landlock, or protected (Linux; only applies with --allow-exec)")
-	allowScreen := fs.Bool("allow-screen", false, "allow read-only desktop screenshots")
-	allowAccessibility := fs.Bool("allow-accessibility", false, "allow read-only AT-SPI accessibility inspection")
-	allowComputer := fs.Bool("allow-computer-use", false, "allow screenshots, accessibility writes, and keyboard/mouse control")
+	allowScreen := fs.Bool("allow-screen", false, "allow read-only screenshots")
+	allowAccessibility := fs.Bool("allow-accessibility", false, "allow read-only accessibility inspection")
+	allowComputer := fs.Bool("allow-computer-use", false, "allow computer input (also enables screen and accessibility on desktop)")
 	computerPersist := fs.String("computer-persist", "process", "portal permission persistence: none, process, or persistent")
 	stateDir := fs.String("state-dir", defaultAgentStateDir(), "state directory for task logs and checkpoints")
 	killSwitchPath := fs.String("kill-switch-file", "", "disable all Engine tools while this local file exists")
@@ -286,8 +286,9 @@ func applyExecSandboxDefault(fs *flag.FlagSet, profile string, allowExec bool, e
 
 func newEngine(roots []string, allowFileWrite, allowExec bool, execSandbox string, allowScreen, allowAccessibility, allowComputer bool, computerPersist, stateDir, killSwitchPath string, protectedPaths, redactLineTerms []string, maxActiveTasks int) (*engine.Engine, error) {
 	eng, err := engine.New(engine.Config{
-		Roots: roots, AllowFileWrite: allowFileWrite, AllowExec: allowExec, ExecSandbox: execSandbox, AllowScreen: allowScreen || allowComputer,
-		AllowAccessibility:   allowAccessibility || allowComputer,
+		Roots: roots, AllowFileWrite: allowFileWrite, AllowExec: allowExec, ExecSandbox: execSandbox, AllowScreen: allowScreen,
+		AllowAccessibility: allowAccessibility,
+		AndroidBackend:     os.Getenv("CWC_ANDROID_BACKEND"), AndroidADBSerial: os.Getenv("CWC_ANDROID_ADB_SERIAL"),
 		AllowComputerControl: allowComputer, ComputerPersistMode: computerPersist,
 		StateDir: stateDir, KillSwitchPath: killSwitchPath, ProtectedPaths: protectedPaths, RedactLineTerms: redactLineTerms,
 		MaxReadChunkBytes: engine.DefaultMaxReadChunkBytes,
@@ -1158,7 +1159,7 @@ func approvalCategory(method string) string {
 	switch method {
 	case "system_info", "computer_info", "audit_recent":
 		return "status"
-	case "fs_read", "fs_list", "fs_search", "checkpoint_read":
+	case "fs_read", "fs_read_image", "fs_list", "fs_search", "checkpoint_read":
 		return "filesystem-read"
 	case "fs_write", "fs_patch", "fs_delete", "fs_move", "fs_mkdir", "checkpoint_write":
 		return "filesystem-write"
@@ -1168,7 +1169,7 @@ func approvalCategory(method string) string {
 		return "screen-read"
 	case "computer_observe", "computer_ui_tree", "computer_ui_find", "computer_ui_wait", "computer_ui_get_text":
 		return "desktop-read"
-	case "computer_ui_focus", "computer_ui_action", "computer_ui_invoke", "computer_ui_set_text", "computer_move", "computer_click", "computer_scroll", "computer_type", "computer_key":
+	case "computer_ui_focus", "computer_ui_action", "computer_ui_invoke", "computer_ui_set_text", "computer_move", "computer_click", "computer_scroll", "computer_type", "computer_key", "computer_touch", "computer_launch", "computer_actions":
 		return "computer-input"
 	default:
 		return "other"

@@ -113,8 +113,8 @@ def main():
     # Old software keeps only the original 34 tools.
     one_case(old, old, 34, False)
     one_case(old, new, 34, False)
-    one_case(new, old, 34, False, new_relay=True)
-    one_case(new, new, 38, True, new_relay=True)
+    one_case(new, old, 38, False, new_relay=True)
+    one_case(new, new, 42, True, new_relay=True)
 
 if __name__ == "__main__":
     main()

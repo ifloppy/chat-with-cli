@@ -17,7 +17,7 @@ func TestLegacyToolAdvertisementDoesNotIncludeGateway(t *testing.T) {
 	for _, tc := range []struct {
 		gateway bool
 		want    int
-	}{{false, 34}, {true, 38}} {
+	}{{false, 38}, {true, 42}} {
 		server := New(advertisedCaller{gateway: tc.gateway})
 		client := mcp.NewClient(&mcp.Implementation{Name: "capability-test", Version: "1"}, nil)
 		a, b := mcp.NewInMemoryTransports()

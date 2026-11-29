@@ -113,6 +113,10 @@ func (c RemoteCaller) GatewayAvailable() bool {
 }
 
 func (b *Broker) DeviceSupportsGateway(device string) bool {
+	return b.DeviceSupportsFeature(device, "mcp_gateway_v1")
+}
+
+func (b *Broker) DeviceSupportsFeature(device, feature string) bool {
 	b.mu.RLock()
 	p := b.peers[device]
 	b.mu.RUnlock()
@@ -120,7 +124,7 @@ func (b *Broker) DeviceSupportsGateway(device string) bool {
 		return false
 	}
 	p.stateMu.RLock()
-	supported := slices.Contains(p.capabilities.Features, "mcp_gateway_v1")
+	supported := slices.Contains(p.capabilities.Features, feature)
 	p.stateMu.RUnlock()
 	return supported
 }
@@ -139,6 +143,21 @@ func (b *Broker) Call(ctx context.Context, device, method string, raw json.RawMe
 	}
 	if strings.HasPrefix(method, "mcp_") && !b.DeviceSupportsGateway(device) {
 		return nil, errors.New("this Agent does not advertise MCP gateway support; upgrade the workstation Agent and refresh MCP tools")
+	}
+	var requiredFeature string
+	switch method {
+	case "fs_read_image":
+		requiredFeature = "fs_read_image_v1"
+	case "computer_touch", "computer_launch", "computer_actions":
+		requiredFeature = "android_computer_use_v1"
+	}
+	if requiredFeature != "" {
+		p.stateMu.RLock()
+		supported := slices.Contains(p.capabilities.Features, requiredFeature)
+		p.stateMu.RUnlock()
+		if !supported {
+			return nil, fmt.Errorf("this Agent does not advertise %s support; upgrade the Agent or select a supported device", requiredFeature)
+		}
 	}
 	if !authzctx.Allowed(rpcCtx) {
 		return nil, errors.New("caller authorization revoked")
@@ -172,6 +191,19 @@ func (b *Broker) Call(ctx context.Context, device, method string, raw json.RawMe
 	if err := p.writeJSON(rpcCtx, request); err != nil {
 		return nil, err
 	}
+	cancelBatch := func() {
+		if method != "computer_actions" {
+			return
+		}
+		p.stateMu.RLock()
+		supported := slices.Contains(p.capabilities.Features, protocol.FeatureRPCCancel)
+		p.stateMu.RUnlock()
+		if supported {
+			cancelCtx, stop := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			defer stop()
+			_ = p.writeJSON(cancelCtx, protocol.Request{ID: id, Method: protocol.MethodRPCCancel})
+		}
+	}
 	revalidate := time.NewTicker(agentRevalidationInterval)
 	defer revalidate.Stop()
 	for {
@@ -183,6 +215,7 @@ func (b *Broker) Call(ctx context.Context, device, method string, raw json.RawMe
 			return response.Result, nil
 		case <-revalidate.C:
 			if !authzctx.Allowed(rpcCtx) {
+				cancelBatch()
 				return nil, errors.New("caller authorization revoked")
 			}
 			if !b.peerAuthorized(p) {
@@ -198,6 +231,7 @@ func (b *Broker) Call(ctx context.Context, device, method string, raw json.RawMe
 			}
 			return nil, errors.New("device disconnected")
 		case <-rpcCtx.Done():
+			cancelBatch()
 			return nil, rpcCtx.Err()
 		}
 	}

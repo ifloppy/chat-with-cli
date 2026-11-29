@@ -33,6 +33,7 @@ type Engine struct {
 	killSwitchCancel   context.CancelFunc
 	killSwitchLatched  bool
 
+	android              *androidComputer
 	computerMu           sync.Mutex
 	kwinDBusDisabled     bool
 	lastScreenshotWidth  int
@@ -85,9 +86,17 @@ func New(cfg Config) (*Engine, error) {
 		return nil, err
 	}
 	cfg.RedactLineTerms = redactTerms
-	// Computer control necessarily needs both visual and semantic UI access.
-	cfg.AllowScreen = cfg.AllowScreen || cfg.AllowComputerControl
-	cfg.AllowAccessibility = cfg.AllowAccessibility || cfg.AllowComputerControl
+	var android *androidComputer
+	if runtime.GOOS == "android" {
+		android, err = newAndroidComputer(cfg.AndroidBackend, cfg.AndroidADBSerial)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		// Preserve the desktop computer-use capability bundle.
+		cfg.AllowScreen = cfg.AllowScreen || cfg.AllowComputerControl
+		cfg.AllowAccessibility = cfg.AllowAccessibility || cfg.AllowComputerControl
+	}
 	cfg.ExecSandbox = strings.ToLower(strings.TrimSpace(cfg.ExecSandbox))
 	if cfg.ExecSandbox == "" {
 		cfg.ExecSandbox = "none"
@@ -154,7 +163,7 @@ func New(cfg Config) (*Engine, error) {
 		seenProtected[path] = struct{}{}
 		protected = append(protected, path)
 	}
-	e := &Engine{cfg: cfg, roots: roots, protected: protected}
+	e := &Engine{cfg: cfg, roots: roots, protected: protected, android: android}
 	taskDir := filepath.Join(cfg.StateDir, "tasks")
 	if err := ensurePrivateDir(taskDir); err != nil {
 		return nil, fmt.Errorf("initialize task state: %w", err)
@@ -323,6 +332,8 @@ func (e *Engine) EndRemoteSession() {
 	}
 	_ = e.closePortalSession()
 }
+
+func (e *Engine) AndroidComputerUse() bool { return e.android != nil }
 
 func (e *Engine) Config() Config {
 	cfg := e.cfg
@@ -600,6 +611,30 @@ func (e *Engine) invoke(ctx context.Context, method string, raw json.RawMessage)
 			return nil, err
 		}
 		return e.ComputerUISetText(ctx, in)
+	case "computer_actions":
+		in, err := decode[AndroidActionsInput](raw)
+		if err != nil {
+			return nil, err
+		}
+		return e.androidActions(ctx, in)
+	case "computer_touch":
+		in, err := decode[AndroidTouchInput](raw)
+		if err != nil {
+			return nil, err
+		}
+		if err := e.androidTouch(ctx, in); err != nil {
+			return nil, err
+		}
+		return Ack{OK: true}, nil
+	case "computer_launch":
+		in, err := decode[AndroidLaunchInput](raw)
+		if err != nil {
+			return nil, err
+		}
+		if err := e.androidLaunch(ctx, in); err != nil {
+			return nil, err
+		}
+		return Ack{OK: true}, nil
 	case "computer_move":
 		in, err := decode[ComputerMoveInput](raw)
 		if err != nil {
@@ -663,6 +698,12 @@ func (e *Engine) invoke(ctx context.Context, method string, raw json.RawMessage)
 			return nil, err
 		}
 		return Ack{OK: true}, nil
+	case "fs_read_image":
+		in, err := decode[FileReadImageInput](raw)
+		if err != nil {
+			return nil, err
+		}
+		return e.readImage(ctx, in)
 	case "fs_read":
 		in, err := decode[FileReadInput](raw)
 		if err != nil {

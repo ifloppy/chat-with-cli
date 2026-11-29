@@ -333,6 +333,8 @@ func (c *Client) serve(parent context.Context, conn *websocket.Conn) error {
 	defer cancel()
 	var writeMu sync.Mutex
 	sem := make(chan struct{}, 32)
+	var batches sync.Map // request ID to context.CancelFunc
+
 	if err := c.sendCapabilities(ctx, conn); err != nil {
 		return err
 	}
@@ -346,14 +348,47 @@ func (c *Client) serve(parent context.Context, conn *websocket.Conn) error {
 		if err := json.Unmarshal(data, &request); err != nil || request.ID == "" || request.Method == "" {
 			continue
 		}
+		if request.Method == protocol.MethodRPCCancel {
+			if stop, ok := batches.Load(request.ID); ok {
+				stop.(context.CancelFunc)()
+			}
+			continue
+		}
+		// The relay has the same 32-call ceiling. Keep reading cancellation
+		// messages even while previously canceled workers are winding down.
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
 			return ctx.Err()
+		default:
+			response, _ := json.Marshal(protocol.Response{ID: request.ID, Error: "agent call limit reached"})
+			writeMu.Lock()
+			err := conn.Write(ctx, websocket.MessageText, response)
+			writeMu.Unlock()
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		callCtx := ctx
+		cleanup := func() {}
+		if request.Method == "computer_actions" {
+			var stop context.CancelFunc
+			callCtx, stop = context.WithCancel(ctx)
+			if _, duplicate := batches.LoadOrStore(request.ID, stop); duplicate {
+				stop()
+				<-sem
+				continue
+			}
+			cleanup = func() {
+				stop()
+				batches.Delete(request.ID)
+			}
 		}
 		go func(request protocol.Request) {
 			defer func() { <-sem }()
-			response := c.handle(ctx, request)
+			defer cleanup()
+			response := c.handle(callCtx, request)
 			encoded, err := json.Marshal(response)
 			if err != nil {
 				return
@@ -374,16 +409,20 @@ func gatewayFeatures(eng *engine.Engine) []string {
 
 func (c *Client) sendCapabilities(ctx context.Context, conn *websocket.Conn) error {
 	cfg := c.Engine.Config()
+	features := append(gatewayFeatures(c.Engine), protocol.FeatureRPCCancel, "fs_read_image_v1")
+	if c.Engine.AndroidComputerUse() {
+		features = append(features, "android_computer_use_v1")
+	}
 	capabilities, err := json.Marshal(protocol.AgentCapabilities{
 		FilesystemRead:    len(cfg.Roots) > 0,
 		FilesystemWrite:   cfg.AllowFileWrite,
 		Exec:              cfg.AllowExec,
 		ExecSandbox:       cfg.ExecSandbox,
 		ScreenRead:        cfg.AllowScreen,
-		AccessibilityRead: cfg.AllowAccessibility || cfg.AllowComputerControl,
+		AccessibilityRead: cfg.AllowAccessibility,
 		ComputerInput:     cfg.AllowComputerControl,
 		MaxActiveTasks:    cfg.MaxActiveTasks,
-		Features:          gatewayFeatures(c.Engine),
+		Features:          features,
 	})
 	if err != nil {
 		return err

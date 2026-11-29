@@ -206,12 +206,16 @@ var toolTitles = map[string]string{
 	"audit_recent":         "Read recent audit events",
 	"checkpoint_read":      "Read workspace checkpoint",
 	"checkpoint_write":     "Write workspace checkpoint",
+	"computer_touch":       "Tap, long press, or swipe on Android",
+	"computer_launch":      "Launch an Android package",
+	"computer_actions":     "Run Android input steps",
+	"fs_read_image":        "Read an image file",
 	"computer_click":       "Click pointer",
 	"computer_info":        "Inspect computer capabilities",
 	"computer_key":         "Send keyboard shortcut",
 	"computer_move":        "Move pointer",
-	"computer_observe":     "Observe desktop",
-	"computer_screenshot":  "Capture desktop screenshot",
+	"computer_observe":     "Observe computer",
+	"computer_screenshot":  "Capture screenshot",
 	"computer_scroll":      "Scroll desktop",
 	"computer_type":        "Type text",
 	"computer_ui_action":   "Invoke UI action",
@@ -247,7 +251,7 @@ func toolTitle(name string) string { return toolTitles[name] }
 
 func toolAnnotations(name string) *mcp.ToolAnnotations {
 	switch name {
-	case "system_info", "computer_info", "computer_screenshot", "computer_observe", "computer_ui_tree", "computer_ui_find", "computer_ui_wait", "computer_ui_get_text", "task_read", "task_wait", "task_list", "audit_recent", "fs_read", "fs_list", "fs_search", "checkpoint_read", "mcp_servers_list", "mcp_tools_search", "mcp_tool_inspect":
+	case "system_info", "computer_info", "computer_screenshot", "computer_observe", "computer_ui_tree", "computer_ui_find", "computer_ui_wait", "computer_ui_get_text", "task_read", "task_wait", "task_list", "audit_recent", "fs_read_image", "fs_read", "fs_list", "fs_search", "checkpoint_read", "mcp_servers_list", "mcp_tools_search", "mcp_tool_inspect":
 		return &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: boolPtr(false), IdempotentHint: true, OpenWorldHint: boolPtr(false)}
 	case "fs_write", "fs_patch", "fs_delete", "fs_move", "checkpoint_write":
 		return &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: boolPtr(true), OpenWorldHint: boolPtr(false)}
@@ -260,25 +264,25 @@ func toolAnnotations(name string) *mcp.ToolAnnotations {
 	}
 }
 
-func addScreenshotTool(server *mcp.Server, caller Caller) {
-	handler := func(ctx context.Context, req *mcp.CallToolRequest, in engine.ComputerScreenshotInput) (*mcp.CallToolResult, engine.ComputerScreenshotMetaOutput, error) {
+func addImageTool[In any](server *mcp.Server, caller Caller, name, description string) {
+	handler := func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, engine.ComputerScreenshotMetaOutput, error) {
 		var shot engine.ComputerScreenshotOutput
 		raw, err := json.Marshal(in)
 		if err != nil {
 			return nil, engine.ComputerScreenshotMetaOutput{}, err
 		}
-		result, err := callTool(ctx, req, caller, "computer_screenshot", raw)
+		result, err := callTool(ctx, req, caller, name, raw)
 		if err != nil {
 			return nil, engine.ComputerScreenshotMetaOutput{}, err
 		}
 		if err := json.Unmarshal(result, &shot); err != nil {
 			return nil, engine.ComputerScreenshotMetaOutput{}, err
 		}
-		meta := engine.ComputerScreenshotMetaOutput{MIMEType: shot.MIMEType, Width: shot.Width, Height: shot.Height}
+		meta := engine.ComputerScreenshotMetaOutput{MIMEType: shot.MIMEType, Width: shot.Width, Height: shot.Height, Frame: shot.Frame}
 		content := []mcp.Content{&mcp.ImageContent{MIMEType: shot.MIMEType, Data: shot.Data}}
 		return &mcp.CallToolResult{Content: content}, meta, nil
 	}
-	tool := &mcp.Tool{Name: "computer_screenshot", Title: toolTitle("computer_screenshot"), Description: "Capture the current desktop and return it directly as MCP image content for visual reasoning.", InputSchema: accountInputSchema[engine.ComputerScreenshotInput](caller), Annotations: toolAnnotations("computer_screenshot")}
+	tool := &mcp.Tool{Name: name, Title: toolTitle(name), Description: description, InputSchema: accountInputSchema[In](caller), Annotations: toolAnnotations(name)}
 	mcp.AddTool(server, tool, handler)
 }
 
@@ -296,22 +300,22 @@ func addObserveTool(server *mcp.Server, caller Caller) {
 		if err := json.Unmarshal(result, &observed); err != nil {
 			return nil, engine.ComputerObserveMetaOutput{}, err
 		}
-		meta := engine.ComputerObserveMetaOutput{Info: observed.Info, UI: observed.UI, ScreenshotReason: observed.ScreenshotReason}
+		meta := engine.ComputerObserveMetaOutput{Info: observed.Info, UI: observed.UI, ScreenshotReason: observed.ScreenshotReason, Foreground: observed.Foreground, UIError: observed.UIError}
 		var content []mcp.Content
 		if observed.Screenshot != nil {
 			meta.Screenshot = &engine.ComputerScreenshotMetaOutput{
-				MIMEType: observed.Screenshot.MIMEType, Width: observed.Screenshot.Width, Height: observed.Screenshot.Height,
+				MIMEType: observed.Screenshot.MIMEType, Width: observed.Screenshot.Width, Height: observed.Screenshot.Height, Frame: observed.Screenshot.Frame,
 			}
 			content = append(content, &mcp.ImageContent{MIMEType: observed.Screenshot.MIMEType, Data: observed.Screenshot.Data})
 		}
 		return &mcp.CallToolResult{Content: content}, meta, nil
 	}
-	tool := &mcp.Tool{Name: "computer_observe", Title: toolTitle("computer_observe"), Description: "Observe the current GUI in one call using bounded semantic UI data and an optional screenshot. screenshot=auto avoids image transfer when semantic UI is sufficient.", InputSchema: accountInputSchema[engine.ComputerObserveInput](caller), Annotations: toolAnnotations("computer_observe")}
+	tool := &mcp.Tool{Name: "computer_observe", Title: toolTitle("computer_observe"), Description: "Observe the current GUI in one call using bounded semantic UI data and an optional screenshot. Android auto captures a screenshot and include_ui optionally requests a UI dump. Desktop auto uses semantic UI when sufficient.", InputSchema: accountInputSchema[engine.ComputerObserveInput](caller), Annotations: toolAnnotations("computer_observe")}
 	mcp.AddTool(server, tool, handler)
 }
 
 func New(caller Caller) *mcp.Server {
-	instructions := `For coding work, use fs_search to locate code, fs_read to inspect it and obtain a SHA-256 snapshot, then prefer fs_patch for localized edits. Use fs_write rewrite for new files or intentional full-file replacement, and pass the fresh expected_sha256 for existing files. Use fs_mkdir, fs_move, and fs_delete for lifecycle changes instead of shell workarounds. After edits, use task_start/task_wait for gofmt, formatters, tests, builds, and git diff/status; task_wait returns incremental output through next_offset. If a write reports a snapshot mismatch, reread the file and reconsider the patch. For GUI work, start with computer_observe when state is unknown. Prefer computer_ui_invoke for a unique semantic action and computer_ui_get_text/set_text for text fields, then computer_ui_find/tree for inspection. Use screenshots and pointer tools only as fallbacks. Do not restart a task merely because MCP or chat reconnects. Use checkpoint_write at meaningful development milestones so another agent/session can resume the workspace.`
+	instructions := `For coding work, use fs_search to locate code, fs_read to inspect it and obtain a SHA-256 snapshot, then prefer fs_patch for localized edits. Use fs_write rewrite for new files or intentional full-file replacement, and pass the fresh expected_sha256 for existing files. Use fs_mkdir, fs_move, and fs_delete for lifecycle changes instead of shell workarounds. After edits, use task_start/task_wait for gofmt, formatters, tests, builds, and git diff/status; task_wait returns incremental output through next_offset. If a write reports a snapshot mismatch, reread the file and reconsider the patch. For GUI work, start with computer_observe when state is unknown. On Android, use screenshots first and computer_touch for coordinate input. On desktop, prefer computer_ui_invoke for a unique semantic action, computer_ui_get_text/set_text for text fields, and computer_ui_find/tree for inspection. Use screenshots and pointer tools as desktop fallbacks. Do not restart a task merely because MCP or chat reconnects. Use checkpoint_write at meaningful development milestones so another agent/session can resume the workspace.`
 	account, accountMode := caller.(AccountCaller)
 	if accountMode {
 		instructions = `This is the account-level MCP endpoint. Start with devices_list when the target device is not already unambiguous. Every other tool requires the device selector returned by devices_list; choose the intended device independently for each call because requests are stateless. ` + instructions
@@ -327,7 +331,16 @@ func New(caller Caller) *mcp.Server {
 		"Show the connected machine, allowed filesystem roots, and whether shell execution is enabled.")
 	addTool[struct{}, engine.ComputerInfoOutput](server, caller, "computer_info",
 		"Show screen/control permission state and detected screenshot/input backends.")
-	addScreenshotTool(server, caller)
+	addImageTool[engine.ComputerScreenshotInput](server, caller, "computer_screenshot",
+		"Capture the current screen as MCP image content. Android can crop or resize and reports coordinate frame metadata.")
+	addImageTool[engine.FileReadImageInput](server, caller, "fs_read_image",
+		"Read a bounded PNG or JPEG in an allowed filesystem root as MCP image content.")
+	addTool[engine.AndroidTouchInput, engine.Ack](server, caller, "computer_touch",
+		"Android only. Tap, long press, or swipe in screen, image, or normalized coordinates.")
+	addTool[engine.AndroidLaunchInput, engine.Ack](server, caller, "computer_launch",
+		"Android only. Start the launcher activity for a package.")
+	addTool[engine.AndroidActionsInput, engine.AndroidActionsOutput](server, caller, "computer_actions",
+		"Android only. Run up to eight input steps in order, stopping at the first error. Earlier steps can take effect.")
 	addObserveTool(server, caller)
 	addTool[engine.ComputerUITreeInput, engine.ComputerUIQueryOutput](server, caller, "computer_ui_tree",
 		"Inspect a bounded AT-SPI accessibility tree. Requires --allow-accessibility. Prefer this structured view over screenshots when applications expose accessibility metadata.")

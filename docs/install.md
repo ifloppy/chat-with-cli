@@ -72,7 +72,8 @@ File operations use a guarded, component-by-component `openat` path walk
 instead of `openat2`, which some Android seccomp policies terminate with
 `SIGSYS`. This does **not** promise full Android runtime compatibility. In particular,
 PTY shell execution still uses `/bin/sh` and needs a separate Termux runtime
-fix. Android has no Linux systemd or desktop Computer Use backends, and
+fix. Android has no Linux systemd or desktop Computer Use backends.
+For native screenshot and touch support, see [Android Computer Use in Termux](android-computer-use.md).
 Agent authentication, PTY operation, and background survival still need
 real-device testing. Do not enable shell execution before those issues
 are addressed; `--root` does **not** sandbox arbitrary shell commands.

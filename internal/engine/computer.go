@@ -20,6 +20,14 @@ import (
 const maxScreenshotBytes = 20 * 1024 * 1024
 
 func (e *Engine) ComputerInfo() ComputerInfoOutput {
+	if e.android != nil {
+		backend := "android-" + e.android.mode
+		return ComputerInfoOutput{
+			SessionType: "android", ScreenAllowed: e.cfg.AllowScreen, AccessibilityAllowed: e.cfg.AllowAccessibility,
+			ControlAllowed: e.cfg.AllowComputerControl, ScreenshotBackend: backend, InputBackend: backend,
+			AccessibilityBackend: "uiautomator",
+		}
+	}
 	backend := detectScreenshotBackend()
 	e.computerMu.Lock()
 	kwinDisabled := e.kwinDBusDisabled
@@ -94,7 +102,10 @@ func detectInputBackend() string {
 
 func (e *Engine) Screenshot(ctx context.Context, in ComputerScreenshotInput) (ComputerScreenshotOutput, error) {
 	if !e.cfg.AllowScreen {
-		return ComputerScreenshotOutput{}, errors.New("screen capture is disabled; start with --allow-screen or --allow-computer-use")
+		return ComputerScreenshotOutput{}, errors.New("screen capture is disabled; start with --allow-screen")
+	}
+	if e.android != nil {
+		return e.android.screenshot(ctx, in)
 	}
 	if shot, ok := e.tryKWinScreenshot(ctx, in); ok {
 		return e.rememberScreenshot(shot), nil
@@ -221,6 +232,9 @@ func mouseButton(button string) (string, error) {
 }
 
 func (e *Engine) ComputerMove(ctx context.Context, in ComputerMoveInput) error {
+	if e.android != nil {
+		return e.androidMove(ctx, in)
+	}
 	backend, err := e.requireComputerControl()
 	if err != nil {
 		return err
@@ -239,6 +253,9 @@ func (e *Engine) ComputerMove(ctx context.Context, in ComputerMoveInput) error {
 }
 
 func (e *Engine) ComputerClick(ctx context.Context, in ComputerClickInput) error {
+	if e.android != nil {
+		return e.androidClick(ctx, in)
+	}
 	backend, err := e.requireComputerControl()
 	if err != nil {
 		return err
@@ -273,6 +290,9 @@ func (e *Engine) ComputerClick(ctx context.Context, in ComputerClickInput) error
 }
 
 func (e *Engine) ComputerScroll(ctx context.Context, in ComputerScrollInput) error {
+	if e.android != nil {
+		return e.androidScroll(ctx, in)
+	}
 	backend, err := e.requireComputerControl()
 	if err != nil {
 		return err
@@ -314,6 +334,9 @@ func xdotoolScroll(ctx context.Context, dx, dy int) error {
 }
 
 func (e *Engine) ComputerType(ctx context.Context, in ComputerTypeInput) error {
+	if e.android != nil {
+		return e.androidType(ctx, in)
+	}
 	backend, err := e.requireComputerControl()
 	if err != nil {
 		return err
@@ -341,6 +364,9 @@ func (e *Engine) ComputerType(ctx context.Context, in ComputerTypeInput) error {
 }
 
 func (e *Engine) ComputerKey(ctx context.Context, in ComputerKeyInput) error {
+	if e.android != nil {
+		return e.androidKey(ctx, in)
+	}
 	backend, err := e.requireComputerControl()
 	if err != nil {
 		return err

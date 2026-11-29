@@ -18,6 +18,8 @@ type Config struct {
 	AllowScreen          bool
 	AllowAccessibility   bool
 	AllowComputerControl bool
+	AndroidBackend       string
+	AndroidADBSerial     string
 	ComputerPersistMode  string
 	StateDir             string
 	KillSwitchPath       string
@@ -246,27 +248,48 @@ type ComputerInfoOutput struct {
 	PortalSessionActive  bool   `json:"portal_session_active,omitempty"`
 }
 
+type FileReadImageInput struct {
+	Path string `json:"path"`
+}
+
+type ComputerFrame struct {
+	ID        string           `json:"id"`
+	RawWidth  int              `json:"raw_width"`
+	RawHeight int              `json:"raw_height"`
+	Display   int              `json:"display"`
+	Rotation  *int             `json:"rotation,omitempty"`
+	Crop      ComputerUIBounds `json:"crop"`
+}
+
 type ComputerScreenshotInput struct {
-	Format      string `json:"format,omitempty" jsonschema:"png or jpeg; defaults to png"`
-	JPEGQuality int    `json:"jpeg_quality,omitempty" jsonschema:"1-100; defaults to 85"`
+	Crop         *ComputerUIBounds `json:"crop,omitempty" jsonschema:"Android crop in raw screen pixels"`
+	ResizeWidth  int               `json:"resize_width,omitempty" jsonschema:"Android output bounding width"`
+	ResizeHeight int               `json:"resize_height,omitempty" jsonschema:"Android output bounding height"`
+	Stretch      bool              `json:"stretch,omitempty" jsonschema:"Android resize may change aspect ratio when true"`
+	Format       string            `json:"format,omitempty" jsonschema:"png or jpeg; defaults to png"`
+	JPEGQuality  int               `json:"jpeg_quality,omitempty" jsonschema:"1-100; defaults to 85"`
 }
 
 type ComputerScreenshotOutput struct {
-	MIMEType string `json:"mime_type"`
-	Data     []byte `json:"data"`
-	Width    int    `json:"width"`
-	Height   int    `json:"height"`
+	Frame    *ComputerFrame `json:"frame,omitempty"`
+	MIMEType string         `json:"mime_type"`
+	Data     []byte         `json:"data"`
+	Width    int            `json:"width"`
+	Height   int            `json:"height"`
 }
 
 type ComputerScreenshotMetaOutput struct {
-	MIMEType string `json:"mime_type"`
-	Width    int    `json:"width"`
-	Height   int    `json:"height"`
+	Frame    *ComputerFrame `json:"frame,omitempty"`
+	MIMEType string         `json:"mime_type"`
+	Width    int            `json:"width"`
+	Height   int            `json:"height"`
 }
 
 type ComputerMoveInput struct {
-	X int `json:"x"`
-	Y int `json:"y"`
+	Space   string `json:"space,omitempty"`
+	FrameID string `json:"frame_id,omitempty"`
+	X       int    `json:"x"`
+	Y       int    `json:"y"`
 }
 type ComputerClickInput struct {
 	Button string `json:"button,omitempty"`
@@ -422,6 +445,8 @@ type ComputerUISetTextOutput struct {
 }
 
 type ComputerObserveInput struct {
+	IncludeUI      bool     `json:"include_ui,omitempty" jsonschema:"request an optional Android UI dump"`
+	Foreground     bool     `json:"foreground,omitempty" jsonschema:"request the Android foreground package"`
 	AppName        string   `json:"app_name,omitempty"`
 	Query          string   `json:"query,omitempty"`
 	Role           string   `json:"role,omitempty"`
@@ -435,6 +460,8 @@ type ComputerObserveInput struct {
 }
 
 type ComputerObserveOutput struct {
+	Foreground       string                    `json:"foreground,omitempty"`
+	UIError          string                    `json:"ui_error,omitempty"`
 	Info             ComputerInfoOutput        `json:"info"`
 	UI               ComputerUIQueryOutput     `json:"ui"`
 	Screenshot       *ComputerScreenshotOutput `json:"screenshot,omitempty"`
@@ -442,6 +469,8 @@ type ComputerObserveOutput struct {
 }
 
 type ComputerObserveMetaOutput struct {
+	Foreground       string                        `json:"foreground,omitempty"`
+	UIError          string                        `json:"ui_error,omitempty"`
 	Info             ComputerInfoOutput            `json:"info"`
 	UI               ComputerUIQueryOutput         `json:"ui"`
 	Screenshot       *ComputerScreenshotMetaOutput `json:"screenshot,omitempty"`

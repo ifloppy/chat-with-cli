@@ -45,11 +45,14 @@ Capabilities can also be selected separately:
 --protected-path PATH       additionally hide this file/directory from filesystem tools and protected shell mode; repeatable
 --redact-line-term TERM      best-effort case-insensitive output redaction; repeatable, disabled by default
 --allow-screen              screenshots
---allow-accessibility       AT-SPI semantic inspection
+--allow-accessibility       desktop or Android semantic inspection
 --allow-computer-use        keyboard, pointer, semantic UI writes
 --kill-switch-file PATH     deny every Engine call while the file exists
 --max-active-tasks N        bounded concurrent PTY tasks (maximum 256)
 ```
+
+For Termux backend setup and Android-specific permission behavior, see
+[Android Computer Use in Termux](android-computer-use.md).
 
 `agent setup` prints every configured filesystem root and warns when `/` or the
 whole home directory is exposed. Coding profiles use a project-like root by

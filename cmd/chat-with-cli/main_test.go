@@ -180,6 +180,7 @@ func TestRequestApproverAllowAllAndDeny(t *testing.T) {
 func TestApprovalCategoryCoversSensitiveMethods(t *testing.T) {
 	cases := map[string]string{
 		"fs_read":             "filesystem-read",
+		"fs_read_image":       "filesystem-read",
 		"fs_write":            "filesystem-write",
 		"fs_patch":            "filesystem-write",
 		"fs_delete":           "filesystem-write",
@@ -189,6 +190,9 @@ func TestApprovalCategoryCoversSensitiveMethods(t *testing.T) {
 		"computer_screenshot": "screen-read",
 		"computer_ui_tree":    "desktop-read",
 		"computer_click":      "computer-input",
+		"computer_touch":      "computer-input",
+		"computer_actions":    "computer-input",
+		"computer_launch":     "computer-input",
 	}
 	for method, want := range cases {
 		if got := approvalCategory(method); got != want {

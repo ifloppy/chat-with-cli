@@ -6,6 +6,11 @@ import (
 	"encoding/json"
 )
 
+const (
+	FeatureRPCCancel = "rpc_cancel_v1"
+	MethodRPCCancel  = "agent_cancel"
+)
+
 // Request is the small RPC envelope used between relay and device agents.
 type Request struct {
 	ID     string          `json:"id"`

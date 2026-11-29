@@ -8,9 +8,10 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -51,6 +52,7 @@ func TestScreenshotToolReturnsImageContent(t *testing.T) {
 	pngData := tinyPNG(t)
 	server := New(fakeCaller{shot: engine.ComputerScreenshotOutput{
 		MIMEType: "image/png", Data: pngData, Width: 1, Height: 1,
+		Frame: &engine.ComputerFrame{ID: "android-frame", RawWidth: 1, RawHeight: 1},
 	}})
 	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
@@ -74,6 +76,10 @@ func TestScreenshotToolReturnsImageContent(t *testing.T) {
 	}
 	if len(result.Content) != 1 {
 		t.Fatalf("content count=%d", len(result.Content))
+	}
+	encodedMeta, err := json.Marshal(result.StructuredContent)
+	if err != nil || !bytes.Contains(encodedMeta, []byte("android-frame")) || bytes.Contains(encodedMeta, []byte(`"data"`)) {
+		t.Fatalf("unexpected screenshot metadata: %s (%v)", encodedMeta, err)
 	}
 	imageContent, ok := result.Content[0].(*mcp.ImageContent)
 	if !ok {
@@ -202,8 +208,8 @@ func TestToolDescriptorsMeetChatGPTRequirements(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Tools) != 38 {
-		t.Fatalf("tool count=%d want=38", len(listed.Tools))
+	if len(listed.Tools) != 42 {
+		t.Fatalf("tool count=%d want=42", len(listed.Tools))
 	}
 	seen := map[string]bool{}
 	for _, tool := range listed.Tools {
@@ -239,8 +245,8 @@ func TestToolDescriptorsMeetChatGPTRequirements(t *testing.T) {
 
 func TestToolCatalogIsDeterministicAndComplete(t *testing.T) {
 	catalog := ToolCatalog()
-	if len(catalog) != 38 {
-		t.Fatalf("catalog count=%d want=38", len(catalog))
+	if len(catalog) != 42 {
+		t.Fatalf("catalog count=%d want=42", len(catalog))
 	}
 	for i, tool := range catalog {
 		if tool.Name == "" || tool.Title == "" {
@@ -257,29 +263,17 @@ func TestRawStreamableHTTPToolsListAdvertisesAllTools(t *testing.T) {
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
 		Stateless: true, JSONResponse: true,
 	})
-	httpServer := httptest.NewServer(handler)
-	defer httpServer.Close()
-
 	post := func(message string) map[string]any {
 		t.Helper()
-		req, err := http.NewRequest(http.MethodPost, httpServer.URL, strings.NewReader(message))
-		if err != nil {
-			t.Fatal(err)
-		}
+		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(message))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json, text/event-stream")
 		req.Header.Set("MCP-Protocol-Version", "2025-11-25")
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		data, err := io.ReadAll(resp.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("MCP %s status=%d body=%s", message, resp.StatusCode, data)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		data := resp.Body.Bytes()
+		if resp.Code != http.StatusOK {
+			t.Fatalf("MCP %s status=%d body=%s", message, resp.Code, data)
 		}
 		var value map[string]any
 		if err := json.Unmarshal(data, &value); err != nil {
@@ -294,8 +288,8 @@ func TestRawStreamableHTTPToolsListAdvertisesAllTools(t *testing.T) {
 		t.Fatalf("tools/list response has no result: %#v", response)
 	}
 	tools, ok := result["tools"].([]any)
-	if !ok || len(tools) != 38 {
-		t.Fatalf("raw tools/list advertised %#v tools, want 38", result["tools"])
+	if !ok || len(tools) != 42 {
+		t.Fatalf("raw tools/list advertised %#v tools, want 42", result["tools"])
 	}
 	for _, raw := range tools {
 		descriptor, ok := raw.(map[string]any)
@@ -357,8 +351,8 @@ func TestAccountEndpointAddsDeviceRoutingWithoutChangingCoreCatalog(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Tools) != 39 {
-		t.Fatalf("account tool count=%d want=39", len(listed.Tools))
+	if len(listed.Tools) != 43 {
+		t.Fatalf("account tool count=%d want=43", len(listed.Tools))
 	}
 	seenDevices := false
 	for _, tool := range listed.Tools {
@@ -387,7 +381,7 @@ func TestAccountEndpointAddsDeviceRoutingWithoutChangingCoreCatalog(t *testing.T
 	if !seenDevices {
 		t.Fatal("account endpoint did not advertise devices_list")
 	}
-	if len(ToolCatalog()) != 38 {
+	if len(ToolCatalog()) != 42 {
 		t.Fatalf("core tool catalog changed size: %d", len(ToolCatalog()))
 	}
 
@@ -430,5 +424,44 @@ func TestAccountEndpointRejectsDeviceToolWithoutSelector(t *testing.T) {
 	}
 	if caller.method != "" {
 		t.Fatalf("missing device selector reached caller: %#v", caller)
+	}
+}
+
+func TestReadImageToolReturnsTypedFileImage(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	data := tinyPNG(t)
+	if err := os.WriteFile(filepath.Join(root, "fixture.png"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	e, err := engine.New(engine.Config{Roots: []string{root}, StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	server := New(LocalCaller{Engine: e})
+	client := mcp.NewClient(&mcp.Implementation{Name: "file-image-test", Version: "1"}, nil)
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	ss, err := server.Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	cs, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	result, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "fs_read_image", Arguments: map[string]any{"path": "fixture.png"}})
+	if err != nil || result.IsError || len(result.Content) != 1 {
+		t.Fatalf("image tool call failed: %v (%v)", result, err)
+	}
+	img, ok := result.Content[0].(*mcp.ImageContent)
+	if !ok || img.MIMEType != "image/png" || !bytes.Equal(img.Data, data) {
+		t.Fatalf("unexpected image content: %T", result.Content[0])
+	}
+	meta, err := json.Marshal(result.StructuredContent)
+	if err != nil || bytes.Contains(meta, []byte(`"data"`)) || !bytes.Contains(meta, []byte(`"width":1`)) {
+		t.Fatalf("unexpected file image metadata: %s (%v)", meta, err)
 	}
 }

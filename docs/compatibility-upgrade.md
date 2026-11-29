@@ -9,8 +9,13 @@ the version string. Existing tools still work with either binary generation.
 | --- | --- | --- |
 | Old | Old | 34 native tools |
 | Old | New | 34 native tools; Gateway not published |
-| New | Old | 34 native tools; Gateway not published |
-| New | New | 38 tools, including four Gateway tools |
+| New | Old | 38 tools; Gateway not published |
+| New | New | 42 tools, including four Gateway tools |
+
+The four added native tools cover Android touch, package launch, action batches,
+and filesystem image reads. These calls require a compatible Agent. Existing
+screenshot and observe calls retain their image transport and accept optional
+Android frame metadata from newer Agents.
 
 The account `/mcp` resource adds `devices_list`. It advertises Gateway
 tools only when at least one enabled online device is present and all enabled

@@ -288,7 +288,7 @@ func (w *atspiWalker) matchesNode(node ComputerUINode) bool {
 
 func (e *Engine) requireUIRead() error {
 	if !e.cfg.AllowAccessibility {
-		return errors.New("accessibility inspection is disabled; start with --allow-accessibility or --allow-computer-use")
+		return errors.New("accessibility inspection is disabled; start with --allow-accessibility")
 	}
 	return nil
 }
@@ -344,6 +344,9 @@ func (e *Engine) runUIWalk(ctx context.Context, appName, query, role string, req
 }
 
 func (e *Engine) ComputerUITree(ctx context.Context, in ComputerUITreeInput) (ComputerUIQueryOutput, error) {
+	if e.android != nil {
+		return e.androidUIFind(ctx, ComputerUIFindInput{AppName: in.AppName, MaxDepth: in.MaxDepth, MaxNodes: in.MaxNodes, MaxResults: 500})
+	}
 	walker, err := e.runUIWalk(ctx, in.AppName, "", "", nil, in.MaxDepth, in.MaxNodes, in.MaxNodes)
 	if err != nil {
 		return ComputerUIQueryOutput{}, err
@@ -352,6 +355,9 @@ func (e *Engine) ComputerUITree(ctx context.Context, in ComputerUITreeInput) (Co
 }
 
 func (e *Engine) ComputerUIFind(ctx context.Context, in ComputerUIFindInput) (ComputerUIQueryOutput, error) {
+	if e.android != nil {
+		return e.androidUIFind(ctx, in)
+	}
 	walker, err := e.runUIWalk(ctx, in.AppName, in.Query, in.Role, in.RequiredStates, in.MaxDepth, in.MaxNodes, in.MaxResults)
 	if err != nil {
 		return ComputerUIQueryOutput{}, err
@@ -404,6 +410,9 @@ func (e *Engine) requireSemanticControl() error {
 	return nil
 }
 func (e *Engine) ComputerUIFocus(ctx context.Context, in ComputerUIRefInput) (Ack, error) {
+	if e.android != nil {
+		return Ack{}, errors.New("Android UI refs do not support focus")
+	}
 	if err := e.requireSemanticControl(); err != nil {
 		return Ack{}, err
 	}
@@ -475,6 +484,9 @@ func performUIAction(ctx context.Context, conn *dbus.Conn, ref atspiRef, request
 }
 
 func (e *Engine) ComputerUIAction(ctx context.Context, in ComputerUIActionInput) (ComputerUIActionOutput, error) {
+	if e.android != nil {
+		return ComputerUIActionOutput{}, errors.New("Android UI refs are unavailable; use computer_ui_invoke with a query")
+	}
 	if err := e.requireSemanticControl(); err != nil {
 		return ComputerUIActionOutput{}, err
 	}
@@ -578,6 +590,9 @@ func invokeOutputFromSelection(sel uniqueUISelection) ComputerUIInvokeOutput {
 }
 
 func (e *Engine) ComputerUIInvoke(ctx context.Context, in ComputerUIInvokeInput) (ComputerUIInvokeOutput, error) {
+	if e.android != nil {
+		return e.androidUIInvoke(ctx, in)
+	}
 	if err := e.requireSemanticControl(); err != nil {
 		return ComputerUIInvokeOutput{}, err
 	}
@@ -628,6 +643,9 @@ func getTextOutputFromSelection(sel uniqueUISelection) ComputerUIGetTextOutput {
 }
 
 func (e *Engine) ComputerUIGetText(ctx context.Context, in ComputerUIGetTextInput) (ComputerUIGetTextOutput, error) {
+	if e.android != nil {
+		return ComputerUIGetTextOutput{}, errors.New("use computer_ui_find to read Android UI labels")
+	}
 	if err := e.requireUIRead(); err != nil {
 		return ComputerUIGetTextOutput{}, err
 	}
@@ -697,6 +715,9 @@ func setTextOutputFromSelection(sel uniqueUISelection) ComputerUISetTextOutput {
 }
 
 func (e *Engine) ComputerUISetText(ctx context.Context, in ComputerUISetTextInput) (ComputerUISetTextOutput, error) {
+	if e.android != nil {
+		return ComputerUISetTextOutput{}, errors.New("use computer_type for Android text input")
+	}
 	if err := e.requireSemanticControl(); err != nil {
 		return ComputerUISetTextOutput{}, err
 	}

@@ -47,6 +47,9 @@ func (e *Engine) ComputerObserve(ctx context.Context, in ComputerObserveInput) (
 	if !e.cfg.AllowAccessibility && !e.cfg.AllowScreen {
 		return ComputerObserveOutput{}, errors.New("computer observe requires screen or accessibility read permission")
 	}
+	if e.android != nil {
+		return e.androidObserve(ctx, in, mode)
+	}
 	maxResults := in.MaxResults
 	if maxResults <= 0 {
 		maxResults = 80
