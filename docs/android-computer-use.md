@@ -113,6 +113,27 @@ and screen capture depends on the device display and lock state.
   MIME type and dimensions as structured metadata. Filesystem permissions
   govern it independently of computer permissions.
 
+## Optional visual adapter compatibility
+
+By default, the image tools return standard MCP `ImageContent` alongside
+structured metadata. Some clients discard native content blocks when
+structured content is present. For a programmatic client that can construct
+visual inputs, opt in with `image_delivery="bridge"` on
+`computer_screenshot`, `computer_observe`, or `fs_read_image`. The MCP
+endpoint returns a bounded `image` object (`type`, `mimeType`, `data`)
+in structured output (under `screenshot.image` for observe). Decode its
+Base64 bytes in the client or pass the corresponding data URI to the
+client's visual-input adapter. Do not send encoded bytes into model text,
+persist them in logs, or expose screenshots at public URLs.
+
+This option is processed at the MCP server/Relay, not the Agent. It preserves
+the same Agent's capture and frame identifiers, requires the existing
+permissions, and does not change default behavior or add a new listener.
+Bridge images are limited to 512 KiB of encoded PNG/JPEG bytes before
+Base64 expansion; use JPEG, lower quality, or Android resize/crop for
+larger images. Native delivery retains its original limits. A client with
+no visual adapter still cannot be guaranteed to see images.
+
 ## Limits and verification
 
 CWC uses the stock screen capture command with Android's secure-window

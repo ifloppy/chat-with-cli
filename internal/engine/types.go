@@ -249,7 +249,8 @@ type ComputerInfoOutput struct {
 }
 
 type FileReadImageInput struct {
-	Path string `json:"path"`
+	Path          string `json:"path"`
+	ImageDelivery string `json:"image_delivery,omitempty" jsonschema:"native (default) or bridge; bridge returns bounded image bytes in structured output for programmatic visual adapters"`
 }
 
 type ComputerFrame struct {
@@ -262,12 +263,13 @@ type ComputerFrame struct {
 }
 
 type ComputerScreenshotInput struct {
-	Crop         *ComputerUIBounds `json:"crop,omitempty" jsonschema:"Android crop in raw screen pixels"`
-	ResizeWidth  int               `json:"resize_width,omitempty" jsonschema:"Android output bounding width"`
-	ResizeHeight int               `json:"resize_height,omitempty" jsonschema:"Android output bounding height"`
-	Stretch      bool              `json:"stretch,omitempty" jsonschema:"Android resize may change aspect ratio when true"`
-	Format       string            `json:"format,omitempty" jsonschema:"png or jpeg; defaults to png"`
-	JPEGQuality  int               `json:"jpeg_quality,omitempty" jsonschema:"1-100; defaults to 85"`
+	ImageDelivery string            `json:"image_delivery,omitempty" jsonschema:"native (default) or bridge; bridge returns bounded image bytes in structured output for programmatic visual adapters"`
+	Crop          *ComputerUIBounds `json:"crop,omitempty" jsonschema:"Android crop in raw screen pixels"`
+	ResizeWidth   int               `json:"resize_width,omitempty" jsonschema:"Android output bounding width"`
+	ResizeHeight  int               `json:"resize_height,omitempty" jsonschema:"Android output bounding height"`
+	Stretch       bool              `json:"stretch,omitempty" jsonschema:"Android resize may change aspect ratio when true"`
+	Format        string            `json:"format,omitempty" jsonschema:"png or jpeg; defaults to png"`
+	JPEGQuality   int               `json:"jpeg_quality,omitempty" jsonschema:"1-100; defaults to 85"`
 }
 
 type ComputerScreenshotOutput struct {
@@ -278,11 +280,19 @@ type ComputerScreenshotOutput struct {
 	Height   int            `json:"height"`
 }
 
+// BridgeImage is an opt-in MCP compatibility envelope, not part of Agent RPC.
+type BridgeImage struct {
+	Type     string `json:"type"`
+	MIMEType string `json:"mimeType"`
+	Data     string `json:"data" jsonschema:"Base64 encoded image; decode programmatically and pass to a visual input adapter, not to the language model as text"`
+}
+
 type ComputerScreenshotMetaOutput struct {
 	Frame    *ComputerFrame `json:"frame,omitempty"`
 	MIMEType string         `json:"mime_type"`
 	Width    int            `json:"width"`
 	Height   int            `json:"height"`
+	Image    *BridgeImage   `json:"image,omitempty"`
 }
 
 type ComputerMoveInput struct {
@@ -445,6 +455,7 @@ type ComputerUISetTextOutput struct {
 }
 
 type ComputerObserveInput struct {
+	ImageDelivery  string   `json:"image_delivery,omitempty" jsonschema:"native (default) or bridge; bridge returns bounded image bytes in structured output for programmatic visual adapters"`
 	IncludeUI      bool     `json:"include_ui,omitempty" jsonschema:"request an optional Android UI dump"`
 	Foreground     bool     `json:"foreground,omitempty" jsonschema:"request the Android foreground package"`
 	AppName        string   `json:"app_name,omitempty"`

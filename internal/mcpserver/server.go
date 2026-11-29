@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -264,9 +265,49 @@ func toolAnnotations(name string) *mcp.ToolAnnotations {
 	}
 }
 
+// Use an explicit compatibility envelope only when the client requests it.
+// Keep the default MCP ImageContent path and Agent RPC unchanged.
+const maxBridgeImageBytes = 512 << 10
+
+func validateImageDelivery(mode string) error {
+	switch mode {
+	case "", "native", "bridge":
+		return nil
+	default:
+		return fmt.Errorf("image_delivery must be native or bridge")
+	}
+}
+
+func imageDeliveryResult(shot engine.ComputerScreenshotOutput, mode string) (engine.ComputerScreenshotMetaOutput, []mcp.Content, error) {
+	meta := engine.ComputerScreenshotMetaOutput{MIMEType: shot.MIMEType, Width: shot.Width, Height: shot.Height, Frame: shot.Frame}
+	if mode != "bridge" {
+		return meta, []mcp.Content{&mcp.ImageContent{MIMEType: shot.MIMEType, Data: shot.Data}}, nil
+	}
+	if len(shot.Data) == 0 || len(shot.Data) > maxBridgeImageBytes {
+		return meta, nil, fmt.Errorf("bridge image must be 1 to %d bytes; use JPEG, lower quality or Android resize/crop, or use native delivery", maxBridgeImageBytes)
+	}
+	if shot.MIMEType != "image/png" && shot.MIMEType != "image/jpeg" {
+		return meta, nil, fmt.Errorf("bridge image must be PNG or JPEG")
+	}
+	meta.Image = &engine.BridgeImage{Type: "image", MIMEType: shot.MIMEType, Data: base64.StdEncoding.EncodeToString(shot.Data)}
+	// A short explicit text block prevents the SDK from serializing the
+	// entire structured result as a fallback text block.
+	return meta, []mcp.Content{&mcp.TextContent{Text: "Image is in structuredContent.image. Decode programmatically; do not treat its base64 data as prose."}}, nil
+}
+
 func addImageTool[In any](server *mcp.Server, caller Caller, name, description string) {
 	handler := func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, engine.ComputerScreenshotMetaOutput, error) {
 		var shot engine.ComputerScreenshotOutput
+		var mode string
+		switch typed := any(&in).(type) {
+		case *engine.ComputerScreenshotInput:
+			mode, typed.ImageDelivery = typed.ImageDelivery, ""
+		case *engine.FileReadImageInput:
+			mode, typed.ImageDelivery = typed.ImageDelivery, ""
+		}
+		if err := validateImageDelivery(mode); err != nil {
+			return nil, engine.ComputerScreenshotMetaOutput{}, err
+		}
 		raw, err := json.Marshal(in)
 		if err != nil {
 			return nil, engine.ComputerScreenshotMetaOutput{}, err
@@ -278,8 +319,10 @@ func addImageTool[In any](server *mcp.Server, caller Caller, name, description s
 		if err := json.Unmarshal(result, &shot); err != nil {
 			return nil, engine.ComputerScreenshotMetaOutput{}, err
 		}
-		meta := engine.ComputerScreenshotMetaOutput{MIMEType: shot.MIMEType, Width: shot.Width, Height: shot.Height, Frame: shot.Frame}
-		content := []mcp.Content{&mcp.ImageContent{MIMEType: shot.MIMEType, Data: shot.Data}}
+		meta, content, err := imageDeliveryResult(shot, mode)
+		if err != nil {
+			return nil, engine.ComputerScreenshotMetaOutput{}, err
+		}
 		return &mcp.CallToolResult{Content: content}, meta, nil
 	}
 	tool := &mcp.Tool{Name: name, Title: toolTitle(name), Description: description, InputSchema: accountInputSchema[In](caller), Annotations: toolAnnotations(name)}
@@ -289,6 +332,11 @@ func addImageTool[In any](server *mcp.Server, caller Caller, name, description s
 func addObserveTool(server *mcp.Server, caller Caller) {
 	handler := func(ctx context.Context, req *mcp.CallToolRequest, in engine.ComputerObserveInput) (*mcp.CallToolResult, engine.ComputerObserveMetaOutput, error) {
 		var observed engine.ComputerObserveOutput
+		mode := in.ImageDelivery
+		in.ImageDelivery = ""
+		if err := validateImageDelivery(mode); err != nil {
+			return nil, engine.ComputerObserveMetaOutput{}, err
+		}
 		raw, err := json.Marshal(in)
 		if err != nil {
 			return nil, engine.ComputerObserveMetaOutput{}, err
@@ -303,10 +351,15 @@ func addObserveTool(server *mcp.Server, caller Caller) {
 		meta := engine.ComputerObserveMetaOutput{Info: observed.Info, UI: observed.UI, ScreenshotReason: observed.ScreenshotReason, Foreground: observed.Foreground, UIError: observed.UIError}
 		var content []mcp.Content
 		if observed.Screenshot != nil {
-			meta.Screenshot = &engine.ComputerScreenshotMetaOutput{
-				MIMEType: observed.Screenshot.MIMEType, Width: observed.Screenshot.Width, Height: observed.Screenshot.Height, Frame: observed.Screenshot.Frame,
+			shotMeta, shotContent, err := imageDeliveryResult(*observed.Screenshot, mode)
+			if err != nil {
+				return nil, engine.ComputerObserveMetaOutput{}, err
 			}
-			content = append(content, &mcp.ImageContent{MIMEType: observed.Screenshot.MIMEType, Data: observed.Screenshot.Data})
+			meta.Screenshot = &shotMeta
+			content = shotContent
+			if mode == "bridge" {
+				content = []mcp.Content{&mcp.TextContent{Text: "Image is in structuredContent.screenshot.image. Decode programmatically; do not treat its base64 data as prose."}}
+			}
 		}
 		return &mcp.CallToolResult{Content: content}, meta, nil
 	}
