@@ -161,7 +161,7 @@ chat-with-cli relay install     review or apply a checksum-verified binary insta
 chat-with-cli agent setup       create config and optional inactive user unit
 chat-with-cli doctor            inspect local and Relay prerequisites
 chat-with-cli status            show local config and user-unit state
-chat-with-cli update            review or apply a verified atomic binary update
+chat-with-cli update            verified atomic update (Android applies by default)
 chat-with-cli rollback          review or restore the verified local previous binary
 ```
 

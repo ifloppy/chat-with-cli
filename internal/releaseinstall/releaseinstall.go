@@ -22,6 +22,17 @@ const (
 )
 
 func AssetName(arch string) (string, error) {
+	return PlatformAssetName("linux", arch)
+}
+
+// PlatformAssetName returns the published raw executable for a platform.
+func PlatformAssetName(goos, arch string) (string, error) {
+	if goos == "android" && arch == "arm64" {
+		return "chat-with-cli-android-arm64", nil
+	}
+	if goos != "linux" {
+		return "", fmt.Errorf("unsupported release platform %s/%s", goos, arch)
+	}
 	switch arch {
 	case "amd64", "arm64":
 		return "chat-with-cli-linux-" + arch, nil
@@ -69,7 +80,11 @@ func ResolveGitHubVersion(ctx context.Context, client *http.Client, version stri
 }
 
 func GitHubReleaseURLs(version, arch string) (assetName, sumsURL, assetURL string, err error) {
-	assetName, err = AssetName(arch)
+	return PlatformGitHubReleaseURLs(version, "linux", arch)
+}
+
+func PlatformGitHubReleaseURLs(version, goos, arch string) (assetName, sumsURL, assetURL string, err error) {
+	assetName, err = PlatformAssetName(goos, arch)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -290,6 +305,15 @@ func Preflight(destination, backup string) error {
 		}
 	}
 	return nil
+}
+
+// MatchesBinary preserves a useful rollback backup when an update is repeated.
+func MatchesBinary(path string, data []byte) (bool, error) {
+	current, err := readRegularFile(path, maxBinaryBytes)
+	if err != nil {
+		return false, err
+	}
+	return sha256.Sum256(current) == sha256.Sum256(data), nil
 }
 
 func Install(destination, backup string, data []byte) error {

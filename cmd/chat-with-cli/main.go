@@ -151,7 +151,7 @@ Usage:
   chat-with-cli doctor [flags]  Check relay, OAuth, MCP, and local prerequisites
   chat-with-cli status          Show local configuration/service status
   chat-with-cli install-local   Review/apply a local binary with verified rollback backup
-  chat-with-cli update          Review or apply a verified atomic binary update
+  chat-with-cli update          Verified atomic update (Android applies by default)
   chat-with-cli rollback        Review or restore the verified previous binary
   chat-with-cli token           Generate a strong random token
   chat-with-cli version         Print version

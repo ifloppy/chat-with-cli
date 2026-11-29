@@ -136,3 +136,32 @@ func TestGitHubReleaseURLsRejectsUnresolvedLatest(t *testing.T) {
 		t.Fatal("unresolved latest release URL was accepted")
 	}
 }
+
+func TestPlatformGitHubReleaseURLsAndroid(t *testing.T) {
+	asset, sums, binary, err := PlatformGitHubReleaseURLs("v0.1.0-alpha.8", "android", "arm64")
+	if err != nil || asset != "chat-with-cli-android-arm64" || !strings.HasSuffix(sums, "/SHA256SUMS") || !strings.HasSuffix(binary, "/chat-with-cli-android-arm64") {
+		t.Fatalf("unexpected Android release: %q %q %q %v", asset, sums, binary, err)
+	}
+	if _, err := PlatformAssetName("android", "amd64"); err == nil {
+		t.Fatal("unpublished Android architecture accepted")
+	}
+	if got, err := AssetName("arm64"); err != nil || got != "chat-with-cli-linux-arm64" {
+		t.Fatalf("Linux ARM64 changed: %q %v", got, err)
+	}
+}
+
+func TestMatchesBinary(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "chat-with-cli")
+	if err := os.WriteFile(path, []byte("current"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		data  string
+		match bool
+	}{{"current", true}, {"different", false}} {
+		got, err := MatchesBinary(path, []byte(tc.data))
+		if err != nil || got != tc.match {
+			t.Fatalf("match %q = %v, %v", tc.data, got, err)
+		}
+	}
+}

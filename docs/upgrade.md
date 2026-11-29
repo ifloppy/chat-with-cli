@@ -4,7 +4,15 @@ Upgrade the Relay and Agent independently only after checking compatibility and 
 
 ## Binary update
 
-`chat-with-cli update` is review-only unless `--apply` is supplied:
+`chat-with-cli update` on Linux is review-only unless `--apply` is supplied. On native ARM64 Termux it downloads the Android release and applies the verified update by default (no root, compiler or systemd required):
+
+```sh
+chat-with-cli update
+chat-with-cli update --check    # preview without downloads or writes
+chat-with-cli rollback --apply # restore previous binary
+```
+
+Linux:
 
 ```bash
 chat-with-cli update --version latest

@@ -1374,27 +1374,31 @@ func runUpdate(args []string) error {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	version := fs.String("version", "latest", "GitHub release tag or latest")
 	binaryFlag := fs.String("binary", "", "installed binary to replace; defaults to the current executable")
-	apply := fs.Bool("apply", false, "download, verify, and atomically replace the binary")
+	apply := fs.Bool("apply", runtime.GOOS == "android", "download, verify, and atomically replace the binary (default on Android)")
+	check := fs.Bool("check", false, "preview the update without downloading or installing")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if runtime.GOOS != "linux" {
-		return fmt.Errorf("update supports Linux; detected %s", runtime.GOOS)
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected update arguments: %v", fs.Args())
 	}
 	binaryPath, err := resolveUpdateBinary(*binaryFlag)
 	if err != nil {
 		return err
 	}
-	asset, err := releaseinstall.AssetName(runtime.GOARCH)
+	asset, err := releaseinstall.PlatformAssetName(runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		return err
 	}
 	backup := binaryPath + ".previous"
+	if err := releaseinstall.Preflight(binaryPath, backup); err != nil {
+		return err
+	}
 	fmt.Printf("Update target: %s\nRelease: %s\nVerified asset: %s\nRollback backup: %s\n", binaryPath, *version, asset, backup)
-	if !*apply {
+	if !*apply || *check {
 		if strings.TrimSpace(*version) == "" || *version == "latest" {
 			fmt.Println("Latest is resolved through the GitHub Releases API only when --apply is used.")
-		} else if _, sumsURL, assetURL, err := releaseinstall.GitHubReleaseURLs(*version, runtime.GOARCH); err == nil {
+		} else if _, sumsURL, assetURL, err := releaseinstall.PlatformGitHubReleaseURLs(*version, runtime.GOOS, runtime.GOARCH); err == nil {
 			fmt.Printf("SHA256SUMS: %s\nBinary URL: %s\n", sumsURL, assetURL)
 		}
 		fmt.Println("Review only: no network request or file change was made. Re-run with --apply to update; services are never restarted automatically.")
@@ -1408,7 +1412,7 @@ func runUpdate(args []string) error {
 	if err != nil {
 		return err
 	}
-	asset, sumsURL, assetURL, err := releaseinstall.GitHubReleaseURLs(resolvedVersion, runtime.GOARCH)
+	asset, sumsURL, assetURL, err := releaseinstall.PlatformGitHubReleaseURLs(resolvedVersion, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		return err
 	}
@@ -1416,6 +1420,14 @@ func runUpdate(args []string) error {
 	data, digest, err := releaseinstall.FetchVerified(ctx, client, sumsURL, assetURL, asset)
 	if err != nil {
 		return err
+	}
+	same, err := releaseinstall.MatchesBinary(binaryPath, data)
+	if err != nil {
+		return err
+	}
+	if same {
+		fmt.Printf("Already up to date (%s, SHA256 %s).\n", resolvedVersion, digest)
+		return nil
 	}
 	if err := releaseinstall.Install(binaryPath, backup, data); err != nil {
 		return err

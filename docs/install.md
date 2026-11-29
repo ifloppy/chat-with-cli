@@ -152,3 +152,7 @@ rolling a binary back across a state-format migration.
 Checksums protect release/download integrity but do not make a compromised
 GitHub repository or account trustworthy. Protect the project release account
 and review release provenance for high-value deployments.
+
+### Updating native Termux
+
+Run `chat-with-cli update` to install the latest checksum-verified Android ARM64 release, or `chat-with-cli update --check` to preview. The running Agent is not restarted; restart it explicitly to use the new binary. No root or local compiler is required.
