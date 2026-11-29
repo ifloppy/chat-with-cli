@@ -1397,11 +1397,11 @@ func runUpdate(args []string) error {
 	fmt.Printf("Update target: %s\nRelease: %s\nVerified asset: %s\nRollback backup: %s\n", binaryPath, *version, asset, backup)
 	if !*apply || *check {
 		if strings.TrimSpace(*version) == "" || *version == "latest" {
-			fmt.Println("Latest is resolved through the GitHub Releases API only when --apply is used.")
+			fmt.Println("Latest is resolved through the GitHub Releases API only when applying an update.")
 		} else if _, sumsURL, assetURL, err := releaseinstall.PlatformGitHubReleaseURLs(*version, runtime.GOOS, runtime.GOARCH); err == nil {
 			fmt.Printf("SHA256SUMS: %s\nBinary URL: %s\n", sumsURL, assetURL)
 		}
-		fmt.Println("Review only: no network request or file change was made. Re-run with --apply to update; services are never restarted automatically.")
+		fmt.Println("Review only: no network request or file change was made. Re-run with --apply (without --check) to update; services are never restarted automatically.")
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
