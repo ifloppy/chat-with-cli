@@ -1277,6 +1277,8 @@ func runAgentCommand(command string, args []string) error {
 	manualOAuth := fs.Bool("manual-oauth", false, "use headless OAuth and paste the final callback URL instead of opening a local browser")
 	debug := fs.Bool("debug", false, "print rate-limited, redacted Agent connection diagnostics (never tokens or URLs)")
 	approvalMode := fs.String("approval-mode", approvalConfigured, "configured, ask, or allow-all; ask/allow-all temporarily expose all capabilities for this process")
+	androidWakeLock := fs.Bool("android-wake-lock", true, "request the Termux CPU wake lock when starting on Android")
+	androidWakeUnlock := fs.Bool("android-wake-unlock-on-stop", false, "release the shared Termux wake lock on Agent exit (may affect other sessions)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -1286,6 +1288,12 @@ func runAgentCommand(command string, args []string) error {
 	values, err := config.LoadOptional(*configPath)
 	if err != nil {
 		return fmt.Errorf("load agent config: %w", err)
+	}
+	if !flagWasSet(fs, "android-wake-lock") {
+		*androidWakeLock = values.Bool(*androidWakeLock, "agent.android_wake_lock")
+	}
+	if !flagWasSet(fs, "android-wake-unlock-on-stop") {
+		*androidWakeUnlock = values.Bool(*androidWakeUnlock, "agent.android_wake_unlock_on_stop")
 	}
 	if !flagWasSet(fs, "root") {
 		*roots = values.Strings("agent.root")
@@ -1434,6 +1442,8 @@ func runAgentCommand(command string, args []string) error {
 	eng.SetMCPGateway(mcpgateway.New(filepath.Join(filepath.Dir(*configPath), "mcp.json")))
 	ctx, cancel := signalContext()
 	defer cancel()
+	stopWakeLock := startTermuxWakeLock(ctx, *androidWakeLock, *androidWakeUnlock)
+	defer stopWakeLock()
 	audit := newToolAudit(os.Stderr)
 	audit.printInventory(*approvalMode, eng.Config())
 	client := &agent.Client{Engine: eng, URL: *relayURL, Device: *device, DeviceID: *deviceID, Token: *token, Identity: deviceIdentity, DebugConnect: *debug}

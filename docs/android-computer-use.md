@@ -61,6 +61,26 @@ the desired flags and environment. Existing Termux lifecycle and updater
 commands still apply. Android may suspend or terminate Termux in the background,
 and screen capture depends on the device display and lock state.
 
+## CPU wake lock and battery settings
+
+The native Android Agent requests Termux's CPU wake lock at startup using
+`termux-wake-lock`. This applies to both the TUI and direct `connect` or
+`agent` commands. It does not keep the display on. An unavailable or failed
+helper is logged without preventing the connection.
+
+Use `--android-wake-lock=false` or set `android_wake_lock = false` in the
+existing `[agent]` TOML section to disable the request. The Termux lock is
+shared across sessions; the Agent leaves it unchanged on exit by default.
+If no other session uses the lock, release it in Termux with
+`termux-wake-unlock`. To explicitly allow the Agent to release it on a normal
+exit, pass `--android-wake-unlock-on-stop` or set
+`android_wake_unlock_on_stop = true` under `[agent]`.
+
+A wake lock increases battery consumption and does not guarantee network
+access during Doze or prevent Android from terminating the app. For long
+sessions, review Termux's battery optimization and background activity
+settings in Android. The Agent does not modify global power settings.
+
 ## Tools and coordinates
 
 - `computer_info` reports the selected backend mode and permission flags.
