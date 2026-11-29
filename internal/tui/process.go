@@ -11,7 +11,7 @@ import (
 // otherAgentProcessPresent finds local foreground Agent processes without
 // confusing other open TUI windows with an Agent. This is not a network check.
 func otherAgentProcessPresent() bool {
-	if runtime.GOOS != "linux" {
+	if runtime.GOOS != "linux" && runtime.GOOS != "android" {
 		return false
 	}
 	entries, err := os.ReadDir("/proc")

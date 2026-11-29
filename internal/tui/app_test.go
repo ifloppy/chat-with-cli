@@ -69,6 +69,13 @@ func TestConnectingWhenAgentMayBeRunningIsBlocked(t *testing.T) {
 func TestServiceStartRequiresConfirmation(t *testing.T) {
 	m := New(filepath.Join(t.TempDir(), "config.toml"))
 	m.data.serviceInstalled = true
+	if nativeAgentBackend {
+		_, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: 's', Text: "s"}))
+		if cmd != nil || m.confirmServiceStart || !strings.Contains(m.notice, "No systemd") {
+			t.Fatal("Android must not invoke systemd")
+		}
+		return
+	}
 	_, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: 's', Text: "s"}))
 	if cmd != nil || !m.confirmServiceStart {
 		t.Fatalf("start was not gated: %v", cmd)

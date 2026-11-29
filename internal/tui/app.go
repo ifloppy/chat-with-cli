@@ -52,6 +52,7 @@ type Model struct {
 	addInput            textinput.Model
 	confirmDelete       bool
 	confirmServiceStart bool
+	startingAgent       bool
 	logMode             int // 0=runtime, 1=tool audit metadata
 	follow              bool
 	initialized         bool
@@ -88,12 +89,16 @@ func readSnapshot(configPath, registryPath string) tea.Cmd {
 		s.service = state.Label
 		s.agentProcess = otherAgentProcessPresent()
 		if !state.Active && s.agentProcess {
-			s.service = "foreground Agent detected (Relay link unverified)"
+			s.service = "local Agent detected (Relay link unverified)"
 		}
 		if !state.Active && !s.agentProcess && !state.Installed {
 			s.service = "Agent not running"
 		}
-		s.logs = readJournalLines(100)
+		if nativeAgentBackend {
+			s.logs = readNativeAgentLogs(configPath, 100)
+		} else {
+			s.logs = readJournalLines(100)
+		}
 		dir, _ := os.UserHomeDir()
 		defaultState := filepath.Join(dir, ".local", "state", "chat-with-cli")
 		if env := os.Getenv("XDG_STATE_HOME"); env != "" {
@@ -139,6 +144,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickMsg:
 		return m, tea.Batch(readSnapshot(m.configPath, m.path), refreshCmd())
 	case commandDoneMsg:
+		if v.action == "Managed Agent start" {
+			m.startingAgent = false
+			if v.err == nil {
+				m.logMode = 0
+			}
+		}
 		if v.err != nil {
 			m.notice = v.action + ": " + v.err.Error()
 		} else if v.action == "Managed Agent start" {
@@ -228,7 +239,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.page == 1 && len(m.data.registry.Servers) > 0 {
 				m.confirmDelete = true
 			}
-		case "c":
+		case "c", "C":
+			if m.startingAgent {
+				m.notice = "Agent startup already in progress."
+				return m, nil
+			}
 			if m.data.agentProcess || strings.HasPrefix(m.data.service, "running") {
 				m.notice = "An Agent is already running. See Logs -> g for recent tool calls."
 				return m, nil
@@ -237,17 +252,22 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.notice = "Configure a workstation first: press o to open the setup menu."
 				return m, nil
 			}
+			m.startingAgent = true
 			m.notice = "Starting managed Agent in background..."
 			return m, func() tea.Msg {
 				binary, err := os.Executable()
 				if err != nil {
-					return commandDoneMsg{action: "Find Agent binary", err: err}
+					return commandDoneMsg{action: "Managed Agent start", err: err}
 				}
 				return commandDoneMsg{action: "Managed Agent start", err: startManagedAgent(binary, m.configPath)}
 			}
 		case "o":
 			return m, tea.ExecProcess(exec.Command(os.Args[0], "menu"), func(err error) tea.Msg { return commandDoneMsg{action: "Setup menu", err: err} })
 		case "s":
+			if nativeAgentBackend {
+				m.notice = "No systemd on Android; use c to start the detached Agent."
+				return m, nil
+			}
 			if !m.data.serviceInstalled {
 				m.notice = "Systemd user service is not installed; press o for setup."
 				return m, nil
@@ -478,7 +498,9 @@ func (m *Model) View() tea.View {
 		}
 		fmt.Fprintf(&b, "  Gateway exposure  %d enabled\n\n", active)
 		b.WriteString("  c Start background Agent (TUI stays open)   o Setup menu\n")
-		b.WriteString("  s Start installed user service (asks confirmation)\n")
+		if !nativeAgentBackend {
+			b.WriteString("  s Start installed user service (asks confirmation)\n")
+		}
 		b.WriteString("  l Logs: runtime + tool audit, refreshes every second\n")
 		b.WriteString("  The TUI is detachable: q quits the UI, not the Agent.\n")
 		if m.confirmServiceStart {
@@ -508,6 +530,9 @@ func (m *Model) View() tea.View {
 		}
 	case 2:
 		source := "Runtime (systemd journal)"
+		if nativeAgentBackend {
+			source = "Runtime (detached Agent log)"
+		}
 		lines := m.data.logs
 		if m.logMode == 1 {
 			source = "Tool audit (metadata only)"
@@ -531,7 +556,11 @@ func (m *Model) View() tea.View {
 		b.WriteString("  MCP registry: " + m.path + "\n")
 		b.WriteString("  Existing advanced setup: chat-with-cli menu\n")
 		b.WriteString("  CLI alternative: chat-with-cli mcp list|add|enable|disable|remove\n")
-		b.WriteString("  Service management: systemctl --user status chat-with-cli-agent\n")
+		if nativeAgentBackend {
+			b.WriteString("  Service management: native detached process (no systemd)\n")
+		} else {
+			b.WriteString("  Service management: systemctl --user status chat-with-cli-agent\n")
+		}
 	case 4:
 		b.WriteString("  Tab / arrows  Change page         1-5   Jump to page\n")
 		b.WriteString("  j / k         Select server       r     Refresh\n")
@@ -539,7 +568,9 @@ func (m *Model) View() tea.View {
 		b.WriteString("  a / e / x / d Add / toggle / expose / delete MCP entry\n\n")
 		b.WriteString("  c Start background Agent without leaving TUI, o Setup menu\n")
 		b.WriteString("  l Logs page, g Switch runtime/audit, f Pause/resume log refresh\n")
-		b.WriteString("  s Start installed user service with confirmation\n")
+		if !nativeAgentBackend {
+			b.WriteString("  s Start installed user service with confirmation\n")
+		}
 		b.WriteString("  Foreground process detection does NOT verify network connectivity.\n")
 	}
 	if m.notice != "" {

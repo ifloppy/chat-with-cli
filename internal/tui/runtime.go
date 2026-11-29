@@ -28,6 +28,9 @@ type serviceState struct {
 // Querying systemd never starts, replaces, or stops a running Agent.
 func systemdServiceState() serviceState {
 	state := serviceState{Label: "no managed Agent"}
+	if nativeAgentBackend {
+		return state
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "systemctl", "--user", "show", agentUnit, "--property=LoadState,ActiveState", "--no-pager").Output()
@@ -62,6 +65,9 @@ func startManagedAgent(binary, configPath string) error {
 	}
 	if _, err := config.Load(configPath); err != nil {
 		return fmt.Errorf("Agent config: %w", err)
+	}
+	if nativeAgentBackend {
+		return startNativeAgent(binary, configPath)
 	}
 	state := systemdServiceState()
 	if state.Active {
