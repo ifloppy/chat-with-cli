@@ -23,14 +23,19 @@ type Caller interface {
 // AccountDevice is a device visible through the account-level MCP endpoint.
 // Selector is the value clients pass back as the required device argument.
 type AccountDevice struct {
-	Selector string `json:"selector"`
-	ID       string `json:"id,omitempty"`
-	Name     string `json:"name"`
-	Online   bool   `json:"online"`
-	Enabled  bool   `json:"enabled"`
-	Gateway  bool   `json:"mcp_gateway,omitempty"`
-	Shared   bool   `json:"shared,omitempty"`
-	Owner    string `json:"owner,omitempty"`
+	Selector         string   `json:"selector"`
+	ID               string   `json:"id,omitempty"`
+	Name             string   `json:"name"`
+	Online           bool     `json:"online"`
+	Enabled          bool     `json:"enabled"`
+	Gateway          bool     `json:"mcp_gateway,omitempty"`
+	Shared           bool     `json:"shared,omitempty"`
+	Owner            string   `json:"owner,omitempty"`
+	Permissions      []string `json:"permissions,omitempty"`
+	ExclusiveControl bool     `json:"exclusive_control,omitempty"`
+	Controller       string   `json:"controller,omitempty"`
+	ControlExpires   string   `json:"control_expires,omitempty"`
+	ControlBusy      bool     `json:"control_busy,omitempty"`
 }
 
 type AccountDeviceListOutput struct {

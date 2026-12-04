@@ -22,15 +22,16 @@ const (
 // The map is keyed by device route + recipient ID, not by a mutable username.
 // A fresh random ID distinguishes separate invitations to the same person.
 type deviceShare struct {
-	ID            string `json:"id"`
-	Route         string `json:"route"`
-	OwnerID       string `json:"owner_id"`
-	RecipientID   string `json:"recipient_id"`
-	CreatedAt     int64  `json:"created_at"`
-	InviteExpires int64  `json:"invite_expires"`
-	DurationHours int64  `json:"duration_hours"`
-	AcceptedAt    int64  `json:"accepted_at,omitempty"`
-	ExpiresAt     int64  `json:"expires_at,omitempty"`
+	ID            string           `json:"id"`
+	Route         string           `json:"route"`
+	OwnerID       string           `json:"owner_id"`
+	RecipientID   string           `json:"recipient_id"`
+	CreatedAt     int64            `json:"created_at"`
+	InviteExpires int64            `json:"invite_expires"`
+	DurationHours int64            `json:"duration_hours"`
+	AcceptedAt    int64            `json:"accepted_at,omitempty"`
+	ExpiresAt     int64            `json:"expires_at,omitempty"`
+	Permissions   sharePermissions `json:"permissions,omitempty"`
 }
 
 func deviceShareKey(route, recipient string) string { return route + "\x00" + recipient }
@@ -51,7 +52,7 @@ func validateDiskDeviceShares(state *diskState) error {
 			g.OwnerID == g.RecipientID || state.Devices[g.Route] != g.OwnerID || g.OwnerID == "" ||
 			state.Users[g.OwnerID].ID != g.OwnerID || state.Users[g.RecipientID].ID != g.RecipientID || g.RecipientID == "" ||
 			g.CreatedAt <= 0 || g.InviteExpires != g.CreatedAt+int64(shareInviteLifetime/time.Second) ||
-			g.DurationHours < 0 || g.DurationHours > maxShareDurationHours ||
+			g.DurationHours < 0 || g.DurationHours > maxShareDurationHours || g.Permissions&^shareAll != 0 ||
 			(g.pending() && g.ExpiresAt != 0) || (!g.pending() && (g.AcceptedAt < g.CreatedAt || g.AcceptedAt >= g.InviteExpires ||
 			(g.DurationHours == 0 && g.ExpiresAt != 0) || (g.DurationHours > 0 && g.ExpiresAt != g.AcceptedAt+g.DurationHours*3600))) {
 			return fmt.Errorf("invalid persisted device share for route %q", g.Route)
@@ -155,6 +156,10 @@ func (s *Server) applyDeviceShareActionLocked(action, target, value string, curr
 		if err != nil || duration < 0 || duration > maxShareDurationHours {
 			return errors.New("duration must be 0 (never expires) or 1 to 87600 hours")
 		}
+		permissions, err := parseSharePermissions(r.PostForm)
+		if err != nil {
+			return err
+		}
 		key := deviceShareKey(target, recipient)
 		if _, ok := s.deviceShares[key]; ok {
 			return errors.New("an invitation or grant already exists; revoke it before creating another")
@@ -174,7 +179,7 @@ func (s *Server) applyDeviceShareActionLocked(action, target, value string, curr
 		if len(s.deviceShares) >= maxDeviceShares || perDevice >= maxSharesPerDevice || perRecipient >= maxSharesPerRecipient || perOwner >= maxSharesPerOwner {
 			return errors.New("device sharing capacity reached")
 		}
-		s.deviceShares[key] = deviceShare{ID: randomToken(24), Route: target, OwnerID: current.ID, RecipientID: recipient, CreatedAt: now.Unix(), InviteExpires: now.Add(shareInviteLifetime).Unix(), DurationHours: duration}
+		s.deviceShares[key] = deviceShare{ID: randomToken(24), Route: target, OwnerID: current.ID, RecipientID: recipient, CreatedAt: now.Unix(), InviteExpires: now.Add(shareInviteLifetime).Unix(), DurationHours: duration, Permissions: permissions}
 		target = target + " / " + recipient
 	case "accept-device-share", "decline-device-share", "revoke-device-share":
 		key, g, ok := s.findShareLocked(target)
@@ -211,6 +216,8 @@ func (s *Server) applyDeviceShareActionLocked(action, target, value string, curr
 }
 
 type accountShareView struct {
+	Permissions []string
+	DeviceControlView
 	ID, Route, Device, Owner, Recipient, MCPURL string
 	Incoming, Pending, Enabled                  bool
 	DurationHours                               int64
@@ -230,7 +237,7 @@ func (s *Server) accountSharesLocked(userID string, now time.Time) []accountShar
 		if name == "" {
 			name = g.Route
 		}
-		v := accountShareView{ID: g.ID, Route: g.Route, Device: name, Owner: s.users[g.OwnerID].Username, Recipient: s.users[g.RecipientID].Username, Incoming: g.RecipientID == userID, Pending: g.pending(), DurationHours: g.DurationHours, InviteExpires: time.Unix(g.InviteExpires, 0), Enabled: s.resourceOwnedByUserLocked(g.RecipientID, s.absolute("/mcp/"+g.Route), "mcp")}
+		v := accountShareView{Permissions: g.permissionLabels(), DeviceControlView: s.controlViewLocked(g.Route, userID, now), ID: g.ID, Route: g.Route, Device: name, Owner: s.users[g.OwnerID].Username, Recipient: s.users[g.RecipientID].Username, Incoming: g.RecipientID == userID, Pending: g.pending(), DurationHours: g.DurationHours, InviteExpires: time.Unix(g.InviteExpires, 0), Enabled: s.resourceOwnedByUserLocked(g.RecipientID, s.absolute("/mcp/"+g.Route), "mcp")}
 		if !g.pending() {
 			v.MCPURL = s.absolute("/mcp/" + g.Route)
 		}

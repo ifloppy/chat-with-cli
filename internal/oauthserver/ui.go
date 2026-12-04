@@ -618,6 +618,9 @@ dialog.action-dialog::backdrop { background: rgba(20, 18, 24, .32); backdrop-fil
 .usage-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .usage-actions .setting-form { margin-top: 0; }
 .dialog-field input[type="checkbox"] { width: auto; min-height: auto; }
+.share-invite input[type="checkbox"] { width: auto; min-height: auto; }
+.share-invite details label { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.share-invite details { min-width: 220px; }
 
 /* The controls below are upgraded to the official Material Web elements when
    the local bundle is ready. These host rules keep the no-JS fallback and the
@@ -681,6 +684,9 @@ const appJS = `
   const localeKey = "cwc-locale";
   const translations = {
     "zh-CN": {
+      "When traffic metering is enabled, the device owner pays for shared device calls.": "启用流量计费时，共享设备调用的流量由设备所有者承担。",
+      "Permission profile": "权限预设", "Read only": "只读", "Browser control": "浏览器操作", "Developer collaboration": "开发协作", "Full control": "完全控制", "Custom permissions": "自定义权限", "Custom permission options": "自定义权限选项", "These options apply only when Custom permissions is selected.": "仅选择自定义权限预设时使用以下选项。", "File read": "文件读取", "File write": "文件写入", "Shell execution": "Shell 执行", "Screen and UI read": "屏幕与界面读取", "GUI control": "GUI 操作", "Downstream MCP calls": "下游 MCP 调用", "Downstream MCP management": "下游 MCP 管理", "Tool permissions are not a system sandbox. Shell, GUI, file writes and downstream MCPs may bypass other tool restrictions.": "工具权限不是系统沙盒。Shell、GUI、文件写入和下游 MCP 可能间接绕过其他工具限制。", "Permissions": "权限", "Exclusive control": "独占控制", "Concurrent control": "并发控制", "Controller": "当前控制者", "Call in flight": "调用执行中", "No controller": "暂无控制者", "Release control": "释放控制权", "Take control": "接管控制权", "Control mode": "控制模式", "Exclusive control releases after five idle minutes. Running background tasks are not stopped.": "独占控制空闲五分钟后释放；不会停止后台任务。",
+
       "OAuth grants access to this account, and each tool call selects an owned or explicitly shared device.": "OAuth 授权当前账号，每次工具调用选择自有或已明确共享的设备。",
       "Device owner": "设备所有者", "Authorized user": "已授权用户", "Shared with": "共享给", "Pending invitations": "待接受邀请", "Owner and shared users": "所有者及共享用户",
       "Device sharing": "设备共享", "Share device": "共享设备", "Recipient username": "受邀用户账号", "Recipient": "受邀用户", "Access duration (hours, 0 = never expires)": "授权时长（小时，0 为永久）", "The recipient receives all device capabilities permitted by its Agent. Only share with people you trust.": "受邀用户将获得该 Agent 已开放的所有设备操作权限。仅向可信用户共享。", "Send invitation": "发送邀请", "Device invitations and shared access": "设备邀请与共享权限", "Invitations expire after seven days if not accepted. The access duration starts when the recipient accepts.": "邀请七天内未接受即失效；授权时长从对方接受邀请时开始计算。", "Access duration": "授权时长", "Awaiting acceptance": "等待接受", "Accepted": "已接受", "Unavailable": "暂不可用", "Never expires": "永不过期", "hours": "小时", "Accept invitation": "接受邀请", "Decline": "拒绝", "Leave shared device": "退出共享", "Revoke sharing": "撤销共享", "No device invitations or shares.": "暂无设备邀请或共享。",

@@ -37,9 +37,12 @@ An accepted invitation permits the recipient to control that device using
 their own OAuth-authorized account MCP endpoint (`/mcp`) or device-pinned
 MCP endpoint. It never grants Agent identity, account ownership, permission
 to rename/retire the device or re-share it through the account UI. The
-recipient receives the device's existing Agent capabilities, including
-unrestricted shell access if enabled. Only invite trusted people: unrestricted
-workstation access can expose local files, credentials, or sessions.
+recipient receives only the selected Relay tool families, intersected with
+the Agent's existing capabilities. New invitations default to read-only;
+Browser, Developer, Full and Custom permission profiles are available. Old
+alpha.11 grants retain full access. This is not an OS sandbox: unrestricted
+Shell, GUI input, file writes and arbitrary downstream MCPs can indirectly
+perform other operations. Only invite trusted people.
 
 The owner may revoke sharing at any time, the recipient may leave, and an
 administrator can revoke a grant. New calls are denied immediately after
@@ -47,6 +50,17 @@ revocation/expiration. Already executed operations cannot be undone, and
 previously started background processes may keep running. Disabling a device
 blocks shared access while it is disabled; retiring the device or disabling
 either account removes its shares. Private mode removes all cross-account
-shares. Agent-side traffic remains charged to the device owner when usage
-metering is enabled; the recipient's MCP HTTP traffic is charged to the
-recipient.
+shares. Both the device MCP HTTP request/response and Agent WebSocket payloads
+are charged to the device owner when metering is enabled. Account-only calls
+(such as devices_list) remain charged to the authenticated caller.
+
+## Exclusive control
+
+The owner can switch each device between concurrent (default) and exclusive
+control in the account page. In exclusive mode the first authorized call
+acquires an account-scoped lease; calls renew it and it expires after five
+idle minutes. The owner can take control, and the current controller can
+release it, via the account page. A different account cannot take over while
+the previous account still has a Relay RPC in flight. Lease state is memory
+only and is reset on Relay restart. This does not lock the local OS or stop
+already-started background processes. No additional operation history is stored.

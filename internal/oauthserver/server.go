@@ -204,13 +204,14 @@ type SecurityEvent struct {
 }
 
 type DeviceRecord struct {
-	ID              string `json:"id"`
-	DisplayName     string `json:"display_name"`
-	OwnerID         string `json:"owner_id"`
-	DevicePublicKey string `json:"device_public_key,omitempty"`
-	CreatedAt       int64  `json:"created_at"`
-	LastSeenAt      int64  `json:"last_seen_at,omitempty"`
-	Disabled        bool   `json:"disabled,omitempty"`
+	ID               string `json:"id"`
+	DisplayName      string `json:"display_name"`
+	OwnerID          string `json:"owner_id"`
+	DevicePublicKey  string `json:"device_public_key,omitempty"`
+	CreatedAt        int64  `json:"created_at"`
+	LastSeenAt       int64  `json:"last_seen_at,omitempty"`
+	Disabled         bool   `json:"disabled,omitempty"`
+	ExclusiveControl bool   `json:"exclusive_control,omitempty"`
 }
 type pendingAuth struct {
 	ClientID      string
@@ -245,6 +246,7 @@ type Server struct {
 	usernames                       map[string]string
 	devices                         map[string]string
 	deviceShares                    map[string]deviceShare
+	deviceControls                  map[string]*deviceControlState
 	disabledDevices                 map[string]bool
 	retiredDevices                  map[string]bool
 	deviceRecords                   map[string]DeviceRecord
@@ -308,13 +310,15 @@ type DeviceStatus struct {
 // OwnedMCPDevice is a bounded account-facing view of one workstation. It does
 // not contain bearer credentials, public keys, or another account's metadata.
 type OwnedMCPDevice struct {
-	Route   string
-	ID      string
-	Name    string
-	Online  bool
-	Enabled bool
-	Shared  bool
-	Owner   string
+	DeviceControlView
+	Permissions []string
+	Route       string
+	ID          string
+	Name        string
+	Online      bool
+	Enabled     bool
+	Shared      bool
+	Owner       string
 }
 
 // OwnedMCPDevices returns owned and explicitly shared workstations. Shares
@@ -341,7 +345,11 @@ func (s *Server) OwnedMCPDevices(userID string) []OwnedMCPDevice {
 		if strings.HasPrefix(route, "id/") {
 			id = strings.TrimPrefix(route, "id/")
 		}
-		devices = append(devices, OwnedMCPDevice{
+		var permissions []string
+		if ownerID != userID {
+			permissions = s.deviceShares[deviceShareKey(route, userID)].permissionLabels()
+		}
+		devices = append(devices, OwnedMCPDevice{Permissions: permissions, DeviceControlView: s.controlViewLocked(route, userID, time.Now()),
 			Route: route, ID: id, Name: name, Shared: ownerID != userID, Owner: s.users[ownerID].Username,
 			Enabled: s.resourceOwnedByUserLocked(userID, s.absolute("/mcp/"+route), "mcp"),
 		})
@@ -596,7 +604,7 @@ func New(cfg Config) (*Server, error) {
 		clients: make(map[string]Client), access: make(map[string]tokenRecord),
 		refresh: make(map[string]tokenRecord), refreshUsed: make(map[string]tokenRecord), pending: make(map[string]pendingAuth),
 		codes: make(map[string]authCode), users: make(map[string]User), usernames: make(map[string]string),
-		devices: make(map[string]string), deviceShares: make(map[string]deviceShare), disabledDevices: make(map[string]bool), retiredDevices: make(map[string]bool), deviceRecords: make(map[string]DeviceRecord), sessions: make(map[string]sessionRecord), ephemeralSessions: make(map[string]struct{}), invites: make(map[string]inviteRecord), usage: make(map[string]usageRecord), activationCodes: make(map[string]activationCodeRecord), redeemedRewards: make(map[string]int64), passwordSlots: make(chan struct{}, 4),
+		devices: make(map[string]string), deviceShares: make(map[string]deviceShare), deviceControls: make(map[string]*deviceControlState), disabledDevices: make(map[string]bool), retiredDevices: make(map[string]bool), deviceRecords: make(map[string]DeviceRecord), sessions: make(map[string]sessionRecord), ephemeralSessions: make(map[string]struct{}), invites: make(map[string]inviteRecord), usage: make(map[string]usageRecord), activationCodes: make(map[string]activationCodeRecord), redeemedRewards: make(map[string]int64), passwordSlots: make(chan struct{}, 4),
 		stateFile:           filepath.Join(cfg.StateDir, "oauth-state.json"),
 		usageFile:           filepath.Join(cfg.StateDir, "usage-state.json"),
 		usageGates:          make(map[string]*sync.Mutex),
@@ -1127,6 +1135,9 @@ func (s *Server) saveLockedUnlocked() error {
 
 func (s *Server) cleanupLocked(now time.Time) {
 	s.cleanupDeviceSharesLocked(now)
+	for route := range s.deviceControls {
+		s.pruneControlLocked(route, now)
+	}
 	unix := now.Unix()
 	for key, invite := range s.invites {
 		if invite.Expires <= unix || invite.UsesRemaining <= 0 {
@@ -3132,13 +3143,23 @@ func (s *Server) ProtectScopedResource(requiredScope string, next http.Handler) 
 			var usage usageRecord
 			usageEnabled, usageAuthorized := false, true
 			var releaseUsageGate func()
+			var billingRoute string
+			var preReadBytes int64
 			if requiredScope == "agent:connect" {
 				// Agent WebSockets must not hold the per-user HTTP request gate for
 				// their connection lifetime, but a newly established Agent session
 				// still has to respect an already-exhausted Relay traffic quota.
 				userID, usage, usageEnabled, usageAuthorized = s.usageForCredential(credentialHash, resource, requiredScope)
 			} else {
-				userID, usage, usageEnabled, usageAuthorized, releaseUsageGate = s.acquireUsageRequest(credentialHash, resource, requiredScope)
+				if s.meteringEnabled() {
+					var err error
+					billingRoute, preReadBytes, err = s.resolveUsageTarget(w, r, resource, authenticatedUserID)
+					if err != nil {
+						http.Error(w, "invalid or oversized MCP request", http.StatusRequestEntityTooLarge)
+						return
+					}
+				}
+				userID, usage, usageEnabled, usageAuthorized, releaseUsageGate = s.acquireUsageRequest(credentialHash, resource, requiredScope, billingRoute)
 				if releaseUsageGate != nil {
 					defer releaseUsageGate()
 				}
@@ -3150,7 +3171,7 @@ func (s *Server) ProtectScopedResource(requiredScope string, next http.Handler) 
 			}
 			if usageEnabled {
 				remaining := usageRemaining(usage)
-				if remaining <= 0 || (r.ContentLength > remaining && r.ContentLength >= 0) {
+				if remaining <= 0 || preReadBytes > remaining || (r.ContentLength > remaining && r.ContentLength >= 0) {
 					w.Header().Set("Cache-Control", "no-store")
 					w.Header().Set("Retry-After", "0")
 					w.Header().Set("X-Relay-Usage-Remaining", "0")
@@ -3159,6 +3180,13 @@ func (s *Server) ProtectScopedResource(requiredScope string, next http.Handler) 
 				}
 			}
 			authorizedContext := authzctx.WithUserID(r.Context(), authenticatedUserID)
+			if usageEnabled && requiredScope == "mcp" {
+				_, pinned, _, _ := s.resourceParts(resource)
+				if pinned != "" {
+					billingRoute = pinned
+				}
+				authorizedContext = context.WithValue(authorizedContext, usageTargetKey{}, usageTarget{route: billingRoute, payer: userID})
+			}
 			ctx, cancel := context.WithCancel(authzctx.WithChecker(authorizedContext, checker))
 			defer cancel()
 			go func() {
@@ -3195,7 +3223,7 @@ func (s *Server) ProtectScopedResource(requiredScope string, next http.Handler) 
 			if requestBody != nil {
 				requestBytes = requestBody.bytes
 			}
-			s.recordUsageBytes(userID, requestBytes+meteredWriter.bytes)
+			s.recordUsageBytes(userID, max(requestBytes, preReadBytes)+meteredWriter.bytes)
 			return
 		}
 		resourceURL, _ := url.Parse(resource)

@@ -2,6 +2,8 @@ package oauthserver
 
 import (
 	"bufio"
+	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -378,29 +380,104 @@ func (s *Server) usageForCredential(credentialHash, resource, requiredScope stri
 	return userID, record, true, true
 }
 
-func (s *Server) acquireUsageRequest(credentialHash, resource, requiredScope string) (string, usageRecord, bool, bool, func()) {
+// usageTarget identifies the immutable route selected for one stateless MCP
+// request. A route is resolved using the authenticated account, never by
+// trusting a user-supplied payer or owner name.
+type usageTarget struct {
+	route string
+	payer string
+}
+type usageTargetKey struct{}
+
+func (s *Server) meteringEnabled() bool {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.usageMeteringEnabled
+}
+
+func (s *Server) resolveUsageTarget(w http.ResponseWriter, r *http.Request, resource, userID string) (string, int64, error) {
+	_, route, _, ok := s.resourceParts(resource)
+	if !ok {
+		return "", 0, errors.New("invalid resource")
+	}
+	if route != "" || r.Method != http.MethodPost || r.Body == nil {
+		return route, 0, nil
+	}
+	// Account MCP uses stateless JSON-RPC, one message per HTTP request.
+	// Read at most the existing 8 MiB request limit and restore the body for the
+	// SDK. This lets billing choose the owner's gate before forwarding anything.
+	body := http.MaxBytesReader(w, r.Body, 8<<20)
+	data, err := io.ReadAll(body)
+	_ = body.Close()
+	if err != nil {
+		return "", 0, err
+	}
+	r.Body = io.NopCloser(bytes.NewReader(data))
+	var call struct {
+		Method string `json:"method"`
+		Params struct {
+			Name      string `json:"name"`
+			Arguments struct {
+				Device string `json:"device"`
+			} `json:"arguments"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(data, &call) == nil && call.Method == "tools/call" && call.Params.Name != "devices_list" && call.Params.Arguments.Device != "" {
+		if selected, ok := s.ResolveOwnedMCPDevice(userID, call.Params.Arguments.Device); ok {
+			route = selected
+		}
+	}
+	return route, int64(len(data)), nil
+}
+
+func (s *Server) usagePayerLocked(credentialHash, resource, requiredScope, route string) (string, bool) {
 	if !s.verifyAccessKeyLocked(credentialHash, resource, requiredScope) {
+		return "", false
+	}
+	userID := s.access[credentialHash].UserID
+	_, pinned, _, ok := s.resourceParts(resource)
+	if !ok {
+		return "", false
+	}
+	if pinned != "" {
+		if route != "" && route != pinned {
+			return "", false
+		}
+		route = pinned
+	}
+	if route == "" {
+		return userID, true
+	}
+	if !s.resourceOwnedByUserLocked(userID, s.absolute("/mcp/"+route), "mcp") {
+		return "", false
+	}
+	owner := s.devices[route]
+	return owner, owner != "" && s.activeUserLocked(owner)
+}
+
+func (s *Server) acquireUsageRequest(credentialHash, resource, requiredScope, route string) (string, usageRecord, bool, bool, func()) {
+	s.mu.Lock()
+	payer, ok := s.usagePayerLocked(credentialHash, resource, requiredScope, route)
+	if !ok {
 		s.mu.Unlock()
 		return "", usageRecord{}, false, false, nil
 	}
-	userID := s.access[credentialHash].UserID
 	if !s.usageMeteringEnabled {
 		s.mu.Unlock()
-		return userID, usageRecord{}, false, true, nil
+		return payer, usageRecord{}, false, true, nil
 	}
-	gate := s.usageGates[userID]
+	gate := s.usageGates[payer]
 	if gate == nil {
 		gate = &sync.Mutex{}
-		s.usageGates[userID] = gate
+		s.usageGates[payer] = gate
 	}
 	s.mu.Unlock()
 
-	// Never wait on a per-user gate while holding Server.mu: broker traffic and
-	// authorization revocation both need that mutex while a request is running.
+	// Do not wait on a gate while holding Server.mu.
 	gate.Lock()
 	s.mu.Lock()
-	if !s.verifyAccessKeyLocked(credentialHash, resource, requiredScope) {
+	actual, ok := s.usagePayerLocked(credentialHash, resource, requiredScope, route)
+	if !ok || actual != payer {
 		s.mu.Unlock()
 		gate.Unlock()
 		return "", usageRecord{}, false, false, nil
@@ -408,11 +485,26 @@ func (s *Server) acquireUsageRequest(credentialHash, resource, requiredScope str
 	if !s.usageMeteringEnabled {
 		s.mu.Unlock()
 		gate.Unlock()
-		return userID, usageRecord{}, false, true, nil
+		return payer, usageRecord{}, false, true, nil
 	}
-	record := s.ensureUsageRecordLocked(userID)
+	record := s.ensureUsageRecordLocked(payer)
 	s.mu.Unlock()
-	return userID, record, true, true, gate.Unlock
+	return payer, record, true, true, gate.Unlock
+}
+
+// Require the broker route to agree with the route authenticated for HTTP
+// accounting. A changed display-name resolution, malformed/batched request,
+// or mismatched payer cannot forward a device call on someone else's quota.
+func (s *Server) deviceCallQuotaAllowedLocked(ctx context.Context, route string) bool {
+	if !s.usageMeteringEnabled {
+		return true
+	}
+	target, ok := ctx.Value(usageTargetKey{}).(usageTarget)
+	owner := s.devices[route]
+	if !ok || target.route != route || target.payer != owner || owner == "" {
+		return false
+	}
+	return usageRemaining(s.ensureUsageRecordLocked(owner)) > 0
 }
 
 type usageReadCloser struct {

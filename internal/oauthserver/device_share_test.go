@@ -87,7 +87,7 @@ func TestDeviceShareConsentIsolationExpiryAndPersistence(t *testing.T) {
 		}
 	}
 	invite := func(token, recipient, hours, pwd string, want int) {
-		post(token, url.Values{"action": {"invite-device-share"}, "target": {route}, "value": {recipient}, "duration_hours": {hours}, "password": {pwd}}, want)
+		post(token, url.Values{"action": {"invite-device-share"}, "target": {route}, "value": {recipient}, "duration_hours": {hours}, "password": {pwd}, "permission_profile": {"read-only"}}, want)
 	}
 	currentShare := func() deviceShare {
 		t.Helper()
@@ -104,6 +104,9 @@ func TestDeviceShareConsentIsolationExpiryAndPersistence(t *testing.T) {
 	invite(eveSession, bob.Username, "1", password, http.StatusBadRequest)
 	invite(aliceSession, bob.Username, "1", password, http.StatusSeeOther)
 	pending := currentShare()
+	if pending.Permissions != shareFileRead|shareScreenRead {
+		t.Fatal("invitation did not retain selected permission profile")
+	}
 	if !pending.pending() {
 		t.Fatal("share was activated without consent")
 	}

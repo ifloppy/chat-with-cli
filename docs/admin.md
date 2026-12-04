@@ -73,3 +73,7 @@ pending invitees. Combine owner, authorized-user, search and online/status
 filters; pagination preserves them. The Device sharing page lists and filters
 pending invitations and accepted grants by owner/recipient and supports
 administrative revocation without transferring device ownership.
+
+The Devices page also displays the selected control mode and current account
+controller, when applicable. Sharing rows display the granted tool families.
+Control leases are not persisted or written as per-call audit logs.

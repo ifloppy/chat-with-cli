@@ -569,7 +569,11 @@ func (c relayAccountCaller) Devices(ctx context.Context) ([]mcpserver.AccountDev
 	owned := c.OAuth.OwnedMCPDevices(c.UserID)
 	devices := make([]mcpserver.AccountDevice, 0, len(owned))
 	for _, device := range owned {
-		devices = append(devices, mcpserver.AccountDevice{
+		expires := ""
+		if !device.ControlExpires.IsZero() {
+			expires = device.ControlExpires.UTC().Format(time.RFC3339)
+		}
+		devices = append(devices, mcpserver.AccountDevice{Permissions: device.Permissions, ExclusiveControl: device.Exclusive, Controller: device.Controller, ControlExpires: expires, ControlBusy: device.ControlBusy,
 			Selector: device.Route, ID: device.ID, Name: device.Name, Online: device.Online, Enabled: device.Enabled, Shared: device.Shared, Owner: device.Owner, Gateway: c.Broker.DeviceSupportsGateway(device.Route),
 		})
 	}
@@ -975,6 +979,7 @@ func runRelay(args []string) error {
 		}
 		defer oauth.Close()
 		oauthHealth = oauth
+		broker.SetCallGuard(oauth.BeginDeviceCall)
 		broker.SetAgentConnectionAuthorizer(func(device, credentialHash string) bool {
 			return oauth.VerifyAgentConnection(credentialHash, device)
 		})

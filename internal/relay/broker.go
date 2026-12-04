@@ -27,6 +27,7 @@ type Broker struct {
 	maxConnections  int
 	authMu          sync.RWMutex
 	authorizer      func(device, credentialHash string) bool
+	callGuard       func(context.Context, string, string) (context.Context, func(), error)
 	trafficMu       sync.RWMutex
 	trafficObserver func(device string, bytes int64)
 }
@@ -70,6 +71,13 @@ func NewBroker() *Broker {
 func (b *Broker) SetAgentConnectionAuthorizer(authorizer func(device, credentialHash string) bool) {
 	b.authMu.Lock()
 	b.authorizer = authorizer
+	b.authMu.Unlock()
+}
+
+// SetCallGuard installs Relay policy enforcement before device RPC dispatch.
+func (b *Broker) SetCallGuard(guard func(context.Context, string, string) (context.Context, func(), error)) {
+	b.authMu.Lock()
+	b.callGuard = guard
 	b.authMu.Unlock()
 }
 
@@ -179,6 +187,18 @@ func (b *Broker) Call(ctx context.Context, device, method string, raw json.RawMe
 		return nil, rpcCtx.Err()
 	}
 
+	b.authMu.RLock()
+	guard := b.callGuard
+	b.authMu.RUnlock()
+	if guard != nil {
+		var finish func()
+		var err error
+		rpcCtx, finish, err = guard(rpcCtx, device, method)
+		if err != nil {
+			return nil, err
+		}
+		defer finish()
+	}
 	id := protocol.NewID()
 	ch := make(chan protocol.Response, 1)
 	p.pendingMu.Lock()
