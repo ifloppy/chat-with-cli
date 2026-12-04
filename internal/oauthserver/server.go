@@ -310,6 +310,8 @@ type DeviceStatus struct {
 // OwnedMCPDevice is a bounded account-facing view of one workstation. It does
 // not contain bearer credentials, public keys, or another account's metadata.
 type OwnedMCPDevice struct {
+	Selector string
+	Alias    string
 	DeviceControlView
 	Permissions []string
 	Route       string
@@ -331,6 +333,8 @@ func (s *Server) OwnedMCPDevices(userID string) []OwnedMCPDevice {
 		s.mu.Unlock()
 		return nil
 	}
+	s.ensureAccountSelectorsLocked(userID)
+	user = s.users[userID]
 	devices := make([]OwnedMCPDevice, 0)
 	for route, ownerID := range s.devices {
 		if ownerID != userID && !s.hasAcceptedShareLocked(userID, route, time.Now()) {
@@ -350,6 +354,7 @@ func (s *Server) OwnedMCPDevices(userID string) []OwnedMCPDevice {
 			permissions = s.deviceShares[deviceShareKey(route, userID)].permissionLabels()
 		}
 		devices = append(devices, OwnedMCPDevice{Permissions: permissions, DeviceControlView: s.controlViewLocked(route, userID, time.Now()),
+			Selector: user.DeviceSelectors[route].selector(route), Alias: user.DeviceSelectors[route].Alias,
 			Route: route, ID: id, Name: name, Shared: ownerID != userID, Owner: s.users[ownerID].Username,
 			Enabled: s.resourceOwnedByUserLocked(userID, s.absolute("/mcp/"+route), "mcp"),
 		})
@@ -373,14 +378,12 @@ func (s *Server) OwnedMCPDevices(userID string) []OwnedMCPDevice {
 	return devices
 }
 
-// ResolveOwnedMCPDevice resolves an immutable ID, canonical route, or unique
-// display name only within userID's currently enabled devices. Ownership and
-// disable/revocation state are checked on every call.
+// ResolveOwnedMCPDevice resolves a stable account selector, alias, immutable ID,
+// canonical route, or unique display name. An empty selector requires exactly
+// one enabled accessible device (online status is not a selection criterion).
+// Ownership and disable/revocation state are checked on every call.
 func (s *Server) ResolveOwnedMCPDevice(userID, selector string) (string, bool) {
 	selector = strings.TrimSpace(selector)
-	if selector == "" {
-		return "", false
-	}
 	direct := ""
 	if id, ok := protocol.NormalizeDeviceID(selector); ok {
 		direct = "id/" + id
@@ -397,6 +400,30 @@ func (s *Server) ResolveOwnedMCPDevice(userID, selector string) (string, bool) {
 	}
 	ownedAndEnabled := func(route string) bool {
 		return s.resourceOwnedByUserLocked(userID, s.absolute("/mcp/"+route), "mcp")
+	}
+	if selector == "" {
+		match := ""
+		for route := range s.devices {
+			if !ownedAndEnabled(route) {
+				continue
+			}
+			if match != "" {
+				return "", false
+			}
+			match = route
+		}
+		return match, match != ""
+	}
+	if strings.HasPrefix(selector, "d/") || strings.HasPrefix(selector, "alias/") {
+		for route, ref := range user.DeviceSelectors {
+			if (selector == ref.selector(route) && ref.Number > 0) || (ref.Alias != "" && strings.EqualFold(selector, "alias/"+ref.Alias)) {
+				if ownedAndEnabled(route) {
+					return route, true
+				}
+				return "", false
+			}
+		}
+		return "", false
 	}
 	if direct != "" {
 		if ownedAndEnabled(direct) {

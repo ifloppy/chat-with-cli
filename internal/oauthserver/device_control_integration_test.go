@@ -137,10 +137,26 @@ func TestSharedPoliciesThroughRealMCPHTTPAndBroker(t *testing.T) {
 		}
 	}
 	invoke("/mcp", a, "system_info", `{"device":"`+controlTestRoute+`"}`, false)
+	s.OwnedMCPDevices(f.guest.ID)
+	s.mu.Lock()
+	if err := s.setAccountAliasLocked(f.guest.ID, controlTestRoute, "laptop"); err != nil {
+		s.mu.Unlock()
+		t.Fatal(err)
+	}
+	s.mu.Unlock()
+	invoke("/mcp", a, "system_info", `{"device":"d/1"}`, false)
+	invoke("/mcp", a, "system_info", `{"device":"alias/laptop"}`, false)
+	s.mu.Lock()
+	s.disabledDevices[controlOtherRoute] = true
+	s.mu.Unlock()
+	invoke("/mcp", a, "system_info", `{}`, false)
+	s.mu.Lock()
+	s.disabledDevices[controlOtherRoute] = false
+	s.mu.Unlock()
 	invoke("/mcp/"+controlTestRoute, p, "system_info", `{}`, false)
 	invoke("/mcp", a, "task_start", `{"device":"`+controlTestRoute+`","command":"echo denied"}`, true)
 	invoke("/mcp/"+controlTestRoute, p, "task_start", `{"command":"echo denied"}`, true)
-	if count.Load() != 2 {
+	if count.Load() != 5 {
 		t.Fatalf("forwarded %d calls", count.Load())
 	}
 	s.mu.Lock()

@@ -64,3 +64,14 @@ release it, via the account page. A different account cannot take over while
 the previous account still has a Relay RPC in flight. Lease state is memory
 only and is reset on Relay restart. This does not lock the local OS or stop
 already-started background processes. No additional operation history is stored.
+
+## Account-local MCP device selectors
+
+The device list and My account show a permanent short selector such as
+d/1 for each owned or accepted shared device. IDs are local to the account,
+allocated on first inventory, and never reassigned. You can set or clear a
+personal alias (1–32 ASCII letters, digits, underscores or hyphens, beginning
+with a letter); call with alias/laptop. Alias changes affect only your
+account, not the device hostname or other users. Access is still validated
+using the underlying device identity. Offline devices are never automatically
+substituted; omit device only if exactly one enabled accessible device exists.

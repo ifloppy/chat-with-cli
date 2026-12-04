@@ -90,7 +90,7 @@ systemctl --user enable --now chat-with-cli-agent.service
 
 Use `https://cli.example.com/mcp` as the recommended remote MCP endpoint. One
 OAuth grant can then see only the devices owned by that account, list them with
-`devices_list`, and route each tool call to an explicit device. Immutable
+`devices_list`, and route each tool call using a durable short selector (e.g. `d/1`), a personal alias, or an immutable ID. Omit `device` only if exactly one enabled accessible device exists. Immutable
 `/mcp/id/<immutable-device-id>` endpoints remain available when a client should
 be pinned to exactly one workstation. In ChatGPT or another MCP client, choose
 OAuth authentication and refresh the tool list after authorization. For a developer workstation,
@@ -185,7 +185,7 @@ security audit and first browser login are complete.
 A device-pinned MCP endpoint advertises 34 native tools for legacy Agents or 38
 when `mcp_gateway_v1` is negotiated. The account-level `/mcp` endpoint adds
 read-only `devices_list` and conditionally advertises Gateway tools;
-its workstation tools require the selector returned by that list.
+its workstation tools accept the optional account-local selector returned by that list.
 Read-only/destructive/open-world annotations and human-readable titles are explicit. The raw Streamable HTTP
 `initialize` and `tools/list` path is covered by a regression test; a client's
 tool cache or policy may still hide tools after a server-side change.

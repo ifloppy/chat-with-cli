@@ -216,7 +216,8 @@ func (s *Server) applyDeviceShareActionLocked(action, target, value string, curr
 }
 
 type accountShareView struct {
-	Permissions []string
+	Selector, Alias string
+	Permissions     []string
 	DeviceControlView
 	ID, Route, Device, Owner, Recipient, MCPURL string
 	Incoming, Pending, Enabled                  bool
@@ -237,7 +238,8 @@ func (s *Server) accountSharesLocked(userID string, now time.Time) []accountShar
 		if name == "" {
 			name = g.Route
 		}
-		v := accountShareView{Permissions: g.permissionLabels(), DeviceControlView: s.controlViewLocked(g.Route, userID, now), ID: g.ID, Route: g.Route, Device: name, Owner: s.users[g.OwnerID].Username, Recipient: s.users[g.RecipientID].Username, Incoming: g.RecipientID == userID, Pending: g.pending(), DurationHours: g.DurationHours, InviteExpires: time.Unix(g.InviteExpires, 0), Enabled: s.resourceOwnedByUserLocked(g.RecipientID, s.absolute("/mcp/"+g.Route), "mcp")}
+		ref := s.users[userID].DeviceSelectors[g.Route]
+		v := accountShareView{Selector: ref.selector(g.Route), Alias: ref.Alias, Permissions: g.permissionLabels(), DeviceControlView: s.controlViewLocked(g.Route, userID, now), ID: g.ID, Route: g.Route, Device: name, Owner: s.users[g.OwnerID].Username, Recipient: s.users[g.RecipientID].Username, Incoming: g.RecipientID == userID, Pending: g.pending(), DurationHours: g.DurationHours, InviteExpires: time.Unix(g.InviteExpires, 0), Enabled: s.resourceOwnedByUserLocked(g.RecipientID, s.absolute("/mcp/"+g.Route), "mcp")}
 		if !g.pending() {
 			v.MCPURL = s.absolute("/mcp/" + g.Route)
 		}

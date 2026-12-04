@@ -21,9 +21,10 @@ type Caller interface {
 }
 
 // AccountDevice is a device visible through the account-level MCP endpoint.
-// Selector is the value clients pass back as the required device argument.
+// Selector is the stable account-local value clients can pass as device.
 type AccountDevice struct {
 	Selector         string   `json:"selector"`
+	Alias            string   `json:"alias,omitempty"`
 	ID               string   `json:"id,omitempty"`
 	Name             string   `json:"name"`
 	Online           bool     `json:"online"`
@@ -43,9 +44,8 @@ type AccountDeviceListOutput struct {
 }
 
 // AccountCaller is used only by the account-level /mcp resource. Each actual
-// device call carries an explicit selector, allowing the Relay to revalidate
-// current ownership for every operation instead of keeping shared selection
-// state between stateless MCP requests.
+// device call resolves an explicit selector or the only accessible enabled
+// device, revalidating current ownership without shared session state.
 type AccountCaller interface {
 	Caller
 	Devices(context.Context) ([]AccountDevice, error)
@@ -65,17 +65,7 @@ func accountInputSchema[In any](caller Caller) any {
 	}
 	schema.Properties["device"] = &jsonschema.Schema{
 		Type:        "string",
-		Description: "Device selector returned by devices_list. Required on the account-level MCP endpoint.",
-	}
-	found := false
-	for _, name := range schema.Required {
-		if name == "device" {
-			found = true
-			break
-		}
-	}
-	if !found {
-		schema.Required = append(schema.Required, "device")
+		Description: "Account device selector (d/1, alias/name, full ID, or unique device name). Omit only when exactly one enabled accessible device exists.",
 	}
 	order := []string{"device"}
 	for _, name := range schema.PropertyOrder {
@@ -102,8 +92,8 @@ func callTool(ctx context.Context, req *mcp.CallToolRequest, caller Caller, meth
 	var routing struct {
 		Device string `json:"device"`
 	}
-	if err := json.Unmarshal(args, &routing); err != nil || routing.Device == "" {
-		return nil, fmt.Errorf("account MCP call requires a device selector from devices_list")
+	if err := json.Unmarshal(args, &routing); err != nil {
+		return nil, fmt.Errorf("invalid account device selector")
 	}
 	return account.CallDevice(ctx, routing.Device, method, raw)
 }
@@ -119,7 +109,7 @@ func addAccountDevicesTool(server *mcp.Server, caller AccountCaller) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "devices_list",
 		Title:       "List account devices",
-		Description: "List devices owned by or explicitly shared with this authenticated account, and return the selector required by every device tool on this endpoint.",
+		Description: "List devices owned by or explicitly shared with this authenticated account, and return stable short selectors and configured aliases. Device may be omitted only if exactly one enabled accessible device exists.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: boolPtr(false), IdempotentHint: true, OpenWorldHint: boolPtr(false)},
 	}, handler)
 }
@@ -389,7 +379,7 @@ func New(caller Caller) *mcp.Server {
 	instructions := `For coding work, use fs_search to locate code, fs_read to inspect it and obtain a SHA-256 snapshot, then prefer fs_patch for localized edits. Use fs_write rewrite for new files or intentional full-file replacement, and pass the fresh expected_sha256 for existing files. Use fs_mkdir, fs_move, and fs_delete for lifecycle changes instead of shell workarounds. After edits, use task_start/task_wait for gofmt, formatters, tests, builds, and git diff/status; task_wait returns incremental output through next_offset. If a write reports a snapshot mismatch, reread the file and reconsider the patch. For GUI work, start with computer_observe when state is unknown. On Android, use screenshots first and computer_touch for coordinate input. On desktop, prefer computer_ui_invoke for a unique semantic action, computer_ui_get_text/set_text for text fields, and computer_ui_find/tree for inspection. Use screenshots and pointer tools as desktop fallbacks. Do not restart a task merely because MCP or chat reconnects. Use checkpoint_write at meaningful development milestones so another agent/session can resume the workspace.`
 	account, accountMode := caller.(AccountCaller)
 	if accountMode {
-		instructions = `This is the account-level MCP endpoint. Start with devices_list when the target device is not already unambiguous. Every other tool requires the device selector returned by devices_list; choose the intended device independently for each call because requests are stateless. ` + instructions
+		instructions = `This is the account-level MCP endpoint. Start with devices_list when the target device is not already unambiguous. Use the stable short selector from devices_list (or alias/name, full ID or unique display name). Omit device only if exactly one enabled accessible device exists. Requests remain stateless; never assume a previous call selected a device. ` + instructions
 	}
 	server := mcp.NewServer(&mcp.Implementation{
 		Name: "chat-with-cli", Version: Version,

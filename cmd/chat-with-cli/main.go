@@ -559,7 +559,7 @@ type relayAccountCaller struct {
 }
 
 func (c relayAccountCaller) Call(context.Context, string, json.RawMessage) (json.RawMessage, error) {
-	return nil, errors.New("account MCP calls require an explicit device selector")
+	return nil, errors.New("account MCP calls must use device routing")
 }
 
 func (c relayAccountCaller) Devices(ctx context.Context) ([]mcpserver.AccountDevice, error) {
@@ -574,7 +574,7 @@ func (c relayAccountCaller) Devices(ctx context.Context) ([]mcpserver.AccountDev
 			expires = device.ControlExpires.UTC().Format(time.RFC3339)
 		}
 		devices = append(devices, mcpserver.AccountDevice{Permissions: device.Permissions, ExclusiveControl: device.Exclusive, Controller: device.Controller, ControlExpires: expires, ControlBusy: device.ControlBusy,
-			Selector: device.Route, ID: device.ID, Name: device.Name, Online: device.Online, Enabled: device.Enabled, Shared: device.Shared, Owner: device.Owner, Gateway: c.Broker.DeviceSupportsGateway(device.Route),
+			Selector: device.Selector, Alias: device.Alias, ID: device.ID, Name: device.Name, Online: device.Online, Enabled: device.Enabled, Shared: device.Shared, Owner: device.Owner, Gateway: c.Broker.DeviceSupportsGateway(device.Route),
 		})
 	}
 	return devices, nil
@@ -586,7 +586,7 @@ func (c relayAccountCaller) CallDevice(ctx context.Context, selector, method str
 	}
 	route, ok := c.OAuth.ResolveOwnedMCPDevice(c.UserID, selector)
 	if !ok {
-		return nil, errors.New("selected device is unavailable, disabled, ambiguous, or not authorized for this account")
+		return nil, errors.New("device is unavailable, disabled, ambiguous, or unauthorized; use devices_list and specify its selector")
 	}
 	// Compose the account token checker with current device ownership. This
 	// remains fail-closed during long RPCs if a workstation is disabled,

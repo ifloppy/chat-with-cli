@@ -38,13 +38,14 @@ var dummyPasswordHash = func() string {
 var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{2,63}$`)
 
 type User struct {
-	ID           string `json:"id"`
-	Username     string `json:"username"`
-	PasswordHash string `json:"password_hash"`
-	CreatedAt    int64  `json:"created_at"`
-	LastLoginAt  int64  `json:"last_login_at,omitempty"`
-	Admin        bool   `json:"admin,omitempty"`
-	Disabled     bool   `json:"disabled,omitempty"`
+	DeviceSelectors map[string]accountDeviceSelector `json:"device_selectors,omitempty"`
+	ID              string                           `json:"id"`
+	Username        string                           `json:"username"`
+	PasswordHash    string                           `json:"password_hash"`
+	CreatedAt       int64                            `json:"created_at"`
+	LastLoginAt     int64                            `json:"last_login_at,omitempty"`
+	Admin           bool                             `json:"admin,omitempty"`
+	Disabled        bool                             `json:"disabled,omitempty"`
 }
 
 type sessionRecord struct {

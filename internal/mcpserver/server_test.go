@@ -374,8 +374,8 @@ func TestAccountEndpointAddsDeviceRoutingWithoutChangingCoreCatalog(t *testing.T
 		if err := json.Unmarshal(raw, &schema); err != nil {
 			t.Fatalf("decode %s schema: %v", tool.Name, err)
 		}
-		if schema.Properties["device"]["type"] != "string" || !slices.Contains(schema.Required, "device") {
-			t.Fatalf("%s does not require string device selector: %s", tool.Name, raw)
+		if schema.Properties["device"]["type"] != "string" || slices.Contains(schema.Required, "device") {
+			t.Fatalf("%s does not advertise optional string device selector: %s", tool.Name, raw)
 		}
 	}
 	if !seenDevices {
@@ -398,7 +398,7 @@ func TestAccountEndpointAddsDeviceRoutingWithoutChangingCoreCatalog(t *testing.T
 	}
 }
 
-func TestAccountEndpointRejectsDeviceToolWithoutSelector(t *testing.T) {
+func TestAccountEndpointPassesOmittedSelectorToRouter(t *testing.T) {
 	ctx := context.Background()
 	caller := &fakeAccountCaller{}
 	server := New(caller)
@@ -419,11 +419,8 @@ func TestAccountEndpointRejectsDeviceToolWithoutSelector(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !result.IsError {
-		t.Fatalf("missing device selector unexpectedly succeeded: %#v", result)
-	}
-	if caller.method != "" {
-		t.Fatalf("missing device selector reached caller: %#v", caller)
+	if result.IsError || caller.method != "system_info" || caller.device != "" {
+		t.Fatalf("omitted selector was not passed to router: result=%#v caller=%#v", result, caller)
 	}
 }
 

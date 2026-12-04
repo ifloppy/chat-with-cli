@@ -6,12 +6,22 @@ Use the stable account MCP resource URL:
 https://relay.example/mcp
 ```
 
-After OAuth, the account endpoint exposes `devices_list` and requires its
-returned `device` selector on each workstation tool call. This is deliberately
-stateless, so concurrent chats cannot accidentally change a shared "current
-device". The Relay revalidates current ownership and device state for every
-call. Use `https://relay.example/mcp/id/<immutable-device-id>` only when you
-intentionally want an OAuth grant pinned to one workstation.
+After OAuth, the account endpoint exposes devices_list and returns stable
+account-local selectors such as d/1. Pass the selector as the device string
+on workstation tool calls. The original immutable ID, canonical route and a
+unique display name still work. You can set a personal alias in My account,
+including for accepted shared devices, and use alias/laptop for example.
+Aliases are mutable; use the short selector for durable automation.
+
+Omit device only when exactly one enabled accessible device exists. Offline
+but enabled devices count: the Relay must not silently switch to another
+machine just because one is offline. Multiple eligible devices require an
+explicit selector. The Relay stays stateless and revalidates access on each
+request. Short IDs are assigned on the first inventory read, stored with
+the account, never recycled, and unaffected by device renames, disconnection
+or Relay restart. A disabled or revoked device cannot be used via any selector.
+Use https://relay.example/mcp/id/<immutable-device-id> only when intentionally
+pinning an OAuth grant to one workstation.
 
 Configure the client for OAuth. The Relay publishes protected-resource
 metadata, authorization-server metadata, Dynamic Client Registration, PKCE
@@ -47,7 +57,7 @@ same tool, image or action-approval capabilities.
 A device-pinned endpoint exposes 34 native tools for a legacy Agent, or 38
 when Gateway capability negotiation succeeds. The account `/mcp` endpoint adds
 `devices_list` and conditionally advertises the four Gateway tools, with a
-required `device` selector added to their input schemas. Every descriptor has a name, human-readable title,
+optional `device` selector added to their input schemas. Every descriptor has a name, human-readable title,
 description, input schema, and explicit read-only/destructive/open-world
 annotations. Screenshot tools return MCP image content rather than base64 text
 inside a normal text result.

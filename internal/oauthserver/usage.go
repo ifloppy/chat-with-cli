@@ -422,7 +422,7 @@ func (s *Server) resolveUsageTarget(w http.ResponseWriter, r *http.Request, reso
 			} `json:"arguments"`
 		} `json:"params"`
 	}
-	if json.Unmarshal(data, &call) == nil && call.Method == "tools/call" && call.Params.Name != "devices_list" && call.Params.Arguments.Device != "" {
+	if json.Unmarshal(data, &call) == nil && call.Method == "tools/call" && call.Params.Name != "devices_list" {
 		if selected, ok := s.ResolveOwnedMCPDevice(userID, call.Params.Arguments.Device); ok {
 			route = selected
 		}
