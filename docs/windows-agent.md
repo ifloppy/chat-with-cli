@@ -63,3 +63,15 @@ keep the existing Sunlogin remote desktop as a separate recovery path.
 Use a dedicated standard Windows account and browser profile for client data.
 Protect Relay credentials, restrict the browser MCP to localhost, and avoid
 exposing arbitrary tools to untrusted clients.
+
+## Hosted Windows onboarding
+
+The Relay Connect page can offer a one-line PowerShell installer and direct
+ZIP download when the operator provisions a trusted Windows AMD64 release
+package at `<state-dir>/downloads/chat-with-cli-windows-amd64.zip`. Only this
+fixed artifact is served, never the state directory itself. Include the
+Windows executable, install-windows.ps1, install-windows.cmd and SHA256SUMS.
+The installer verifies the executable against the bundled manifest. The
+Connect page uses foreground interactive authorization; for unattended
+startup, omit -Foreground. Self-hosted HTTPS Relays without a hosted package
+show manual release installation instructions instead.

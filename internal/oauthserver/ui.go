@@ -510,6 +510,20 @@ button:disabled { cursor: not-allowed; opacity: .55; box-shadow: none; }
 }
 @keyframes md-ripple { to { opacity: 0; transform: scale(7); } }
 .surface { margin: 20px 0; padding: 24px; }
+.connect-platforms { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 16px; }
+.connect-platforms a { padding:9px 14px; border:1px solid var(--md-outline-variant); border-radius:999px; text-decoration:none; }
+.connect-platform { scroll-margin-top:16px; min-width:0; }
+.connect-platform .copy-row code, .connect-client-steps .copy-row code { min-width:0; overflow-wrap:anywhere; }
+.connect-platform .copy-row, #connect-client .copy-row { min-width:0; }
+.connect-heading { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.connect-heading h3 { margin:0; }
+.connect-platform p, .connect-client-steps p { margin:8px 0; }
+.connect-platform details { margin-top:12px; }
+.connect-platform summary { cursor:pointer; font-weight:600; }
+.connect-instructions { padding-left:24px; margin:8px 0; }
+.connect-instructions li { margin:7px 0; }
+.connect-client-steps { margin-top:16px; }
+.connect-client-steps h3, .connect-client-steps h4 { margin:10px 0 4px; }
 .admin-tabs { display:flex; flex-wrap:wrap; gap:8px; padding: 12px 0 20px; }
 .admin-tabs a { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--outline-variant, #8885); border-radius:999px; padding:9px 14px; text-decoration:none; }
 .admin-tabs a[aria-current="page"] { background:var(--primary, #315c97); color:var(--on-primary, white); border-color:transparent; font-weight:600; }
@@ -684,6 +698,60 @@ const appJS = `
   const localeKey = "cwc-locale";
   const translations = {
     "zh-CN": {
+      "Install the Agent on the device you want to control, then connect your AI client.": "先在需要被控制的设备上安装 Agent，再连接 AI 客户端。",
+      "Step 1": "第一步",
+      "Step 2": "第二步",
+      "Install and connect your device": "安装并连接设备",
+      "Choose the operating system of the controlled device, not the computer running your AI client.": "选择被控设备的操作系统，而非运行 AI 客户端的电脑。",
+      "Install the verified binary as your normal user, then create a read-only configuration.": "以普通用户身份安装经校验的二进制文件，再创建只读配置。",
+      "Sign in in your browser and choose the local approval mode. Use the configured profile for read-only access. Replace the workspace path as needed.": "在浏览器登录并选择本地授权模式。若需只读访问，请使用已配置权限模式。按需修改工作目录。",
+      "Optional: start at login with systemd": "可选：使用 systemd 登录自启动",
+      "After reviewing the configuration, stop the foreground Agent before enabling the user service.": "检查配置后，先停止前台 Agent，再启用用户服务。",
+      "Open PowerShell as the normal signed-in Windows user. This one-line command downloads the Windows package, verifies the bundled executable in the installer, and starts an interactive OAuth connection.": "以当前普通 Windows 用户打开 PowerShell。这条命令下载 Windows 安装包，由安装器校验二进制文件，并启动交互式 OAuth 连接。",
+      "Download Windows package": "下载 Windows 安装包",
+      "This Relay does not host a Windows package. Download the Windows x64 ZIP from a release that includes it, extract it, and run the command below.": "此 Relay 未托管 Windows 安装包。请从提供 Windows x64 ZIP 的发行版下载、解压，再运行下方命令。",
+      "Alternatively, extract the ZIP, open PowerShell in that folder, and run:": "也可以手动解压 ZIP，在该目录打开 PowerShell 并运行：",
+      "The installer creates a read-write profile without an extra shell sandbox and asks for confirmation. Foreground mode uses local interactive approvals. No administrator access is required. Native Windows ARM64 and full Windows GUI control are not currently supported.": "安装器创建不含额外 Shell 沙盒的读写配置，并要求确认。前台模式使用本地交互式授权，无需管理员权限。暂不支持原生 Windows ARM64 和完整的 Windows 图形界面控制。",
+      "Optional: unattended startup or existing installation": "可选：无人值守启动或已有安装",
+      "For a fresh background installation, omit -Foreground. It starts a per-user scheduled task at Windows sign-in. For an existing installation, omit -Relay as well to preserve its configuration; stop any running Agent before starting another.": "首次后台安装时省略 -Foreground，即会创建当前用户登录自启动的计划任务。若已安装，还应省略 -Relay 以保留原配置；启动另一 Agent 前先停止正在运行的实例。",
+      "The Windows backend supports command-line tasks and downstream MCPs; it is not a native Windows desktop-control backend.": "Windows 后端支持命令行任务及下游 MCP，并非原生 Windows 桌面控制后端。",
+      "Windows installation guide": "Windows 安装指南",
+      "In Termux, install the prerequisites and the native Android build. Do not use the Linux arm64 binary.": "在 Termux 中安装依赖和原生 Android 版本，不要使用 Linux arm64 二进制。",
+      "Open the printed authorization URL in a browser and paste the final localhost callback URL into Termux. Keep the Agent running. Android does not use systemd; background survival depends on device power management.": "在浏览器打开输出的授权链接，将最终 localhost 回调链接粘贴回 Termux。保持 Agent 运行。Android 不使用 systemd，后台存活取决于设备电源管理。",
+      "Android Computer Use guide": "Android 设备操作指南",
+      "Not natively supported": "暂无原生支持",
+      "There is no native macOS Agent release yet. You can run a Linux VM and follow the Linux guide, or use your Mac as an MCP client for another supported device. A VM cannot control the macOS host desktop.": "目前尚无 macOS 原生 Agent 发行版。可以运行 Linux 虚拟机并按 Linux 指南操作，也可在 Mac 上使用 MCP 客户端控制其他受支持设备。虚拟机无法直接控制 macOS 宿主桌面。",
+      "Connect your AI client": "连接 AI 客户端",
+      "Chat with CLI is a standard remote MCP server, not a ChatGPT-only service.": "Chat with CLI 是标准远程 MCP 服务，并非 ChatGPT 专用。",
+      "Account MCP server URL": "账户级 MCP 服务地址",
+      "Transport": "传输方式",
+      "Authentication": "身份验证",
+      "Use your CWC account to authorize the connection. The account endpoint lists owned and explicitly shared devices. Do not append credentials to the URL.": "使用 CWC 账号授权连接。账户级端点可以列出自有及明确共享给你的设备。不要在 URL 中附加凭据。",
+      "ChatGPT: add a custom App or Plugin": "ChatGPT：添加自定义应用或插件",
+      "Use ChatGPT on the web and check that your account or workspace permits custom MCP servers. The UI can vary by plan and rollout.": "使用 ChatGPT 网页版，确认账号或工作空间允许添加自定义 MCP 服务。界面因套餐及功能推送进度而异。",
+      "Legacy Apps interface": "旧版 Apps 应用界面",
+      "Open Settings, choose Apps, open Advanced settings, and enable Developer mode if available.": "打开设置 → 应用（Apps）→ 高级设置 → 开发者模式，若此功能可用则开启。",
+      "Return to Apps and choose Create (or Add app). Set the name to Chat with CLI and paste the MCP server URL above.": "返回应用页面，选择创建（Create）或添加应用，名称填 Chat with CLI，粘贴上方 MCP 服务地址。",
+      "Choose OAuth, acknowledge the risk warning, scan tools if offered, and sign in to your CWC account. Create the app.": "选择 OAuth 身份验证，确认风险提示；若有扫描工具按钮，点击扫描，然后登录 CWC 账号完成授权并创建应用。",
+      "In a new conversation, select Chat with CLI from the available apps. If required, enable Developer mode in the conversation.": "新建对话，从可用应用中选择 Chat with CLI。若界面要求，在对话内启用开发者模式。",
+      "New Plugins interface": "新版 Plugins 插件界面",
+      "Open Plugins, choose the plus button, then Add custom MCP server. This flow may not require Developer mode.": "打开插件（Plugins），点击加号，再选择添加自定义 MCP 服务。此流程可能不需要提前开启开发者模式。",
+      "Enter the name and URL above, select OAuth, review the warning, and create the plugin. Complete CWC authorization and review discovered tools.": "填写上方名称和 URL，选择 OAuth，确认警告并创建插件。完成 CWC 授权，检查发现的工具。",
+      "Add or enable the plugin in a conversation. Workspace admins may need to approve access or publish it first.": "在对话中添加或启用插件。工作空间可能需要管理员先批准访问或发布。",
+      "If the creation option is missing, check your subscription, workspace permissions and available interface. Refresh or rescan tools after changing the server.": "若找不到创建入口，请检查套餐、工作空间权限及当前界面。服务更新后可刷新或重新扫描工具。",
+      "Open ChatGPT": "打开 ChatGPT",
+      "Official ChatGPT setup guide": "ChatGPT 官方接入教程",
+      "Claude and other MCP clients": "Claude 及其他 MCP 客户端",
+      "For Claude, open the Connectors settings and add a custom remote connector, if your account permits it. Use the same HTTPS MCP URL and complete OAuth.": "Claude 用户可在连接器设置中添加自定义远程连接器（需账号支持）。使用相同 HTTPS MCP 地址并完成 OAuth 授权。",
+      "Official Claude setup guide": "Claude 官方接入教程",
+      "For any other AI service or client, add a remote Streamable HTTP MCP server with OAuth support. The client must support the Relay's OAuth discovery, dynamic client registration and PKCE. Stdio-only clients need a compatible bridge.": "其他 AI 服务或客户端可添加支持 OAuth 的远程 Streamable HTTP MCP 服务。客户端需兼容 Relay 的 OAuth 发现、动态客户端注册及 PKCE。仅支持 stdio 的客户端需要兼容桥接工具。",
+      "Complete OAuth when prompted, then check the MCP server and its tools in your client. Support for individual tools and images depends on the client.": "按提示完成 OAuth 授权，再在客户端检查 MCP 服务及工具。具体工具和图像的支持情况取决于客户端。",
+      "Verify the connection": "验证连接",
+      "In your AI client, ask it to list your devices using devices_list and inspect the chosen device with system_info. Check the Agent is online before trying write or execution tools.": "在 AI 客户端中，请它通过 devices_list 列出设备，再用 system_info 检查所选设备。确认 Agent 在线后再尝试写入或执行操作。",
+      "MCP troubleshooting": "MCP 故障排查",
+      "Prefer self-hosting for sensitive access": "敏感访问建议自托管",
+      "Keep the private Relay's owner password and setup token out of public Relay traffic.": "不要让私有 Relay 的管理员密码和初始化令牌经过公共 Relay。",
+
       "When traffic metering is enabled, the device owner pays for shared device calls.": "启用流量计费时，共享设备调用的流量由设备所有者承担。",
       "Permission profile": "权限预设", "Read only": "只读", "Browser control": "浏览器操作", "Developer collaboration": "开发协作", "Full control": "完全控制", "Custom permissions": "自定义权限", "Custom permission options": "自定义权限选项", "These options apply only when Custom permissions is selected.": "仅选择自定义权限预设时使用以下选项。", "File read": "文件读取", "File write": "文件写入", "Shell execution": "Shell 执行", "Screen and UI read": "屏幕与界面读取", "GUI control": "GUI 操作", "Downstream MCP calls": "下游 MCP 调用", "Downstream MCP management": "下游 MCP 管理", "Tool permissions are not a system sandbox. Shell, GUI, file writes and downstream MCPs may bypass other tool restrictions.": "工具权限不是系统沙盒。Shell、GUI、文件写入和下游 MCP 可能间接绕过其他工具限制。", "Permissions": "权限", "Exclusive control": "独占控制", "Concurrent control": "并发控制", "Controller": "当前控制者", "Call in flight": "调用执行中", "No controller": "暂无控制者", "Release control": "释放控制权", "Take control": "接管控制权", "Control mode": "控制模式", "Exclusive control releases after five idle minutes. Running background tasks are not stopped.": "独占控制空闲五分钟后释放；不会停止后台任务。",
 

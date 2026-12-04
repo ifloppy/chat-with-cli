@@ -1268,6 +1268,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /docs", s.handleDocs)
 	mux.HandleFunc("GET /connect", s.handleConnect)
 	mux.HandleFunc("GET /install.sh", s.handleInstallScript)
+	mux.HandleFunc("GET /downloads/chat-with-cli-windows-amd64.zip", s.handleWindowsPackage)
 	mux.HandleFunc("GET /api/monetization/config", s.handleMonetizationConfig)
 	mux.HandleFunc("GET /setup", s.handleSetupGET)
 	mux.HandleFunc("POST /setup", s.handleSetupPOST)

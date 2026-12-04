@@ -18,6 +18,30 @@ metadata, authorization-server metadata, Dynamic Client Registration, PKCE
 S256, and resource-bound `mcp` access tokens. Do not put an access token in the
 endpoint URL.
 
+## Add the remote MCP server to your AI client
+
+On ChatGPT web, use the account endpoint above and OAuth. In the legacy Apps
+interface, open Settings > Apps > Advanced settings > Developer mode (when
+available), return to Apps, choose Create, and enter the name and URL. Review
+the warning, scan tools and authorize with your CWC account. In the newer
+Plugins interface, choose Add custom MCP server from the plus menu and follow
+the OAuth setup; this may not require Developer mode. Select the app or plugin
+in a conversation. Availability and administrator approvals depend on the
+account, plan, and workspace. See the [official ChatGPT guide](https://help.openai.com/en/articles/12584461).
+
+CWC uses remote Streamable HTTP MCP rather than a provider-specific protocol.
+For Claude, use a custom remote connector and OAuth if available. Other
+clients need compatible OAuth discovery, dynamic client registration and
+PKCE. For Codex CLI, use:
+
+```sh
+codex mcp add chat-with-cli --url https://relay.example/mcp
+```
+
+Check the client authorization and discover tools before invoking
+`devices_list` and `system_info`. Do not assume every client implements the
+same tool, image or action-approval capabilities.
+
 ## What the server advertises
 
 A device-pinned endpoint exposes 34 native tools for a legacy Agent, or 38
