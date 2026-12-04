@@ -510,6 +510,21 @@ button:disabled { cursor: not-allowed; opacity: .55; box-shadow: none; }
 }
 @keyframes md-ripple { to { opacity: 0; transform: scale(7); } }
 .surface { margin: 20px 0; padding: 24px; }
+.admin-tabs { display:flex; flex-wrap:wrap; gap:8px; padding: 12px 0 20px; }
+.admin-tabs a { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--outline-variant, #8885); border-radius:999px; padding:9px 14px; text-decoration:none; }
+.admin-tabs a[aria-current="page"] { background:var(--primary, #315c97); color:var(--on-primary, white); border-color:transparent; font-weight:600; }
+.admin-tabs small { opacity:.8; }
+.admin-toolbar { padding:18px 24px; }
+.admin-filter { display:flex; align-items:end; flex-wrap:wrap; gap:12px; }
+.admin-filter label { display:grid; gap:5px; min-width:120px; }
+.admin-filter label:has(input[name="q"]) { flex:1; min-width:180px; }
+.admin-filter p { margin:0; }
+.admin-pagination { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 0 24px; }
+.admin-preview { padding:0 24px; }
+.admin-create { margin:0 0 16px; }
+.admin-create form { margin-top:12px; }
+.table-actions details { min-width:120px; }
+.table-actions details[open] { min-width:220px; }
 .admin-page .page-header { padding: 32px 0 24px; }
 .admin-page .page-header h1 { font-size: clamp(32px, 5vw, 52px); }
 .admin-summary { display: flex; align-items: end; justify-content: space-between; gap: 20px; flex-wrap: wrap; margin: 0 0 24px; }
@@ -666,6 +681,8 @@ const appJS = `
   const localeKey = "cwc-locale";
   const translations = {
     "zh-CN": {
+      "Overview": "总览", "Registration policy": "注册策略", "Choose how new accounts may be created.": "选择新账户的创建方式。", "Closed (admin only)": "完全关闭（仅管理员建号）", "Invite only": "仅邀请码", "Apply registration policy": "应用注册策略", "Closed blocks self-registration including existing invites. Administrators can still create users.": "完全关闭后，已有邀请码也不能用于自助注册；管理员仍可创建账户。", "Open registration is disabled by configuration.": "配置文件禁止开放注册。", "Manage users": "管理用户", "closed": "已关闭", "invite": "邀请制", "open": "开放注册", "Search": "搜索", "Search...": "搜索...", "Status": "状态", "All": "全部", "Sort by": "排序", "Newest first": "最新注册优先", "Last login": "最后登录", "Rows per page": "每页条数", "Apply filters": "应用筛选", "Clear": "清除", "Showing": "显示", "Previous": "上一页", "Next": "下一页", "Page": "页", "View all devices": "查看全部设备", "No matching users.": "没有符合条件的用户。", "Tokens": "令牌", "Security events": "安全事件",
+
       "Home": "首页", "Docs": "文档", "Documentation": "文档", "GitHub": "GitHub",
       "Connect": "连接", "Connect a computer": "连接电脑", "Connect a workstation": "连接工作站", "Connect my computer": "连接我的电脑",
       "Manage my account": "管理我的账户", "My account": "我的账户", "Operator admin": "管理员控制台", "Admin console": "管理员控制台", "Account entry": "账户入口",

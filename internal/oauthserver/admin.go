@@ -6,7 +6,9 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -91,6 +93,17 @@ type adminActivationCodeView struct {
 }
 
 type adminPageData struct {
+	ReturnURL          string
+	Section            string
+	Query              string
+	Filter             string
+	Sort               string
+	PageSize           int
+	Pager              adminPager
+	RegistrationPolicy string
+	TokenCount         int
+	ApprovedClients    int
+
 	Version                string
 	Mode                   string
 	ModeConfigured         bool
@@ -151,31 +164,52 @@ var adminTemplate = template.Must(template.New("admin").Funcs(template.FuncMap{"
 {{if .LegacyUnboundAgents}}<div class="banner critical"><b data-i18n="Legacy bearer-only Agent migration mode is ENABLED">Legacy bearer-only Agent migration mode is ENABLED</b><span data-i18n="Unbound alpha Agents can connect using only an Agent bearer token. This weakens device impersonation resistance and must be used only long enough to migrate old devices to new Ed25519 identities, then disabled in the Relay configuration.">Unbound alpha Agents can connect using only an Agent bearer token. This weakens device impersonation resistance and must be used only long enough to migrate old devices to new Ed25519 identities, then disabled in the Relay configuration.</span></div>{{end}}
 <div class="stats-grid" aria-label="Relay overview"><div class="stat-card"><span class="stat-value">{{.OnlineAgents}}</span><span class="stat-label" data-i18n="online agents">online agents</span></div><div class="stat-card"><span class="stat-value">{{.RegisteredDevices}}</span><span class="stat-label" data-i18n="registered devices">registered devices</span></div><div class="stat-card"><span class="stat-value">{{.RetiredDevices}}</span><span class="stat-label" data-i18n="retired identities">retired identities</span></div><div class="stat-card"><span class="stat-value">{{.Users}}</span><span class="stat-label" data-i18n="users">users</span></div><div class="stat-card"><span class="stat-value">{{.OAuthClients}}</span><span class="stat-label" data-i18n="OAuth clients">OAuth clients</span></div><div class="stat-card"><span class="stat-value">{{.Sessions}}</span><span class="stat-label" data-i18n="sessions">sessions</span></div></div>
 
-<section class="surface" id="security-controls"><div class="section-heading"><div><span class="eyebrow" data-i18n="Security">Security</span><h2 data-i18n="Security controls">Security controls</h2></div><p data-i18n="Keep registration and runtime capabilities closed unless this Relay is intentionally operating them.">Keep registration and runtime capabilities closed unless this Relay is intentionally operating them.</p></div><div class="control-grid">
-<div class="control-card"><div class="control-card-header"><div><h3 data-i18n="Instance mode">Instance mode</h3><p><span data-i18n="Current mode">Current mode</span>: <strong data-i18n="{{.Mode}}">{{.Mode}}</strong></p></div>{{if eq .Mode "public"}}<span class="status warn" data-i18n="Public">Public</span>{{else}}<span class="status ok" data-i18n="Private">Private</span>{{end}}</div>{{if .ModeConfigured}}<div class="field-help" data-i18n="This mode is fixed by the Relay configuration. Change the configured instance mode and restart to alter it.">This mode is fixed by the Relay configuration. Change the configured instance mode and restart to alter it.</div>{{else}}<form class="setting-form" method="post" action="/admin/action"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="set-mode"><label class="field-label" for="instance-mode-select" data-i18n="Set mode">Set mode</label><select id="instance-mode-select" name="value"><option value="private"{{if eq .Mode "private"}} selected{{end}} data-i18n="Private">Private</option><option value="public"{{if eq .Mode "public"}} selected{{end}} data-i18n="Public">Public</option></select><button class="tonal" type="submit" data-i18n="Apply mode">Apply mode</button></form>{{end}}</div>
-<div class="control-card"><div class="control-card-header"><div><h3 data-i18n="Open registration">Open registration</h3><p data-i18n="Allow new users to create accounts without an invite.">Allow new users to create accounts without an invite.</p></div>{{if and .RegistrationEnabled (eq .Mode "public")}}<span class="status ok" data-i18n="Open">Open</span>{{else}}<span class="status" data-i18n="Closed">Closed</span>{{end}}</div>{{if eq .Mode "public"}}{{if .RegistrationDisabled}}<div class="field-help" data-i18n="Registration is fixed closed by the Relay configuration. Remove the configuration override and restart to change it.">Registration is fixed closed by the Relay configuration. Remove the configuration override and restart to change it.</div><button type="button" disabled data-i18n="Fixed by configuration">Fixed by configuration</button>{{else}}<form class="setting-form" method="post" action="/admin/action"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="set-registration"><input type="hidden" name="value" value="{{if .RegistrationEnabled}}off{{else}}on{{end}}"><button class="tonal" type="submit">{{if .RegistrationEnabled}}<span data-i18n="Close registration">Close registration</span>{{else}}<span data-i18n="Open registration">Open registration</span>{{end}}</button></form>{{end}}{{else}}<div class="field-help" data-i18n="Open registration is available only in public mode.">Open registration is available only in public mode.</div><button type="button" disabled data-i18n="Available in public mode">Available in public mode</button>{{end}}</div>
-<div class="control-card"><div class="control-card-header"><div><h3 data-i18n="DCR">DCR</h3><p data-i18n="Dynamic client registration for Agents.">Dynamic client registration for Agents.</p></div>{{if .DCREnabled}}<span class="status ok" data-i18n="Enabled">Enabled</span>{{else}}<span class="status" data-i18n="Disabled">Disabled</span>{{end}}</div><form class="setting-form" method="post" action="/admin/action"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="set-dcr"><input type="hidden" name="value" value="{{if .DCREnabled}}off{{else}}on{{end}}"><button class="tonal" type="submit">{{if .DCREnabled}}<span data-i18n="Disable DCR">Disable DCR</span>{{else}}<span data-i18n="Enable DCR">Enable DCR</span>{{end}}</button></form></div>
-<div class="control-card"><div class="control-card-header"><div><h3 data-i18n="MCP access">MCP access</h3><p data-i18n="Allow clients to invoke the workstation MCP surface.">Allow clients to invoke the workstation MCP surface.</p></div>{{if .MCPEnabled}}<span class="status ok" data-i18n="Enabled">Enabled</span>{{else}}<span class="status" data-i18n="Disabled">Disabled</span>{{end}}</div><form class="setting-form" method="post" action="/admin/action"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="set-mcp"><input type="hidden" name="value" value="{{if .MCPEnabled}}off{{else}}on{{end}}"><button class="tonal" type="submit">{{if .MCPEnabled}}<span data-i18n="Disable MCP">Disable MCP</span>{{else}}<span data-i18n="Enable MCP">Enable MCP</span>{{end}}</button></form></div>
-<div class="control-card"><div class="control-card-header"><div><h3 data-i18n="Agent access">Agent access</h3><p data-i18n="Allow workstations to maintain outbound sessions.">Allow workstations to maintain outbound sessions.</p></div>{{if .AgentEnabled}}<span class="status ok" data-i18n="Enabled">Enabled</span>{{else}}<span class="status" data-i18n="Disabled">Disabled</span>{{end}}</div><form class="setting-form" method="post" action="/admin/action"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="set-agent"><input type="hidden" name="value" value="{{if .AgentEnabled}}off{{else}}on{{end}}"><button class="tonal" type="submit">{{if .AgentEnabled}}<span data-i18n="Disable Agent">Disable Agent</span>{{else}}<span data-i18n="Enable Agent">Enable Agent</span>{{end}}</button></form></div>
-<div class="control-card"><div class="control-card-header"><div><h3 data-i18n="Emergency stop">Emergency stop</h3><p data-i18n="Block all MCP and Agent authorization immediately.">Block all MCP and Agent authorization immediately.</p></div>{{if .KillSwitch}}<span class="status bad" data-i18n="ACTIVE">ACTIVE</span>{{else}}<span class="status ok" data-i18n="Off">Off</span>{{end}}</div><form class="setting-form" method="post" action="/admin/action"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="set-kill-switch"><input type="hidden" name="value" value="{{if .KillSwitch}}off{{else}}on{{end}}">{{if .KillSwitch}}<input name="confirm" data-i18n-placeholder="type RELEASE" placeholder="type RELEASE" required>{{end}}<button class="danger" type="submit">{{if .KillSwitch}}<span data-i18n="Release kill switch">Release kill switch</span>{{else}}<span data-i18n="Emergency disable now">Emergency disable now</span>{{end}}</button></form></div>
+<nav class="admin-tabs" aria-label="Administration sections">
+<a href="/admin"{{if eq .Section "overview"}} aria-current="page"{{end}} data-i18n="Overview">Overview</a>
+<a href="/admin?section=users"{{if eq .Section "users"}} aria-current="page"{{end}}><span data-i18n="Users">Users</span> <small>{{.Users}}</small></a>
+<a href="/admin?section=devices"{{if eq .Section "devices"}} aria-current="page"{{end}}><span data-i18n="Devices">Devices</span> <small>{{.RegisteredDevices}}</small></a>
+<a href="/admin?section=codes"{{if eq .Section "codes"}} aria-current="page"{{end}} data-i18n="Activation codes">Activation codes</a>
+<a href="/admin?section=quotas"{{if eq .Section "quotas"}} aria-current="page"{{end}} data-i18n="Account quotas">Account quotas</a>
+{{if eq .Mode "public"}}<a href="/admin?section=invites"{{if eq .Section "invites"}} aria-current="page"{{end}} data-i18n="Invites">Invites</a>{{end}}
+<a href="/admin?section=sessions"{{if eq .Section "sessions"}} aria-current="page"{{end}} data-i18n="Browser sessions">Browser sessions</a>
+<a href="/admin?section=clients"{{if eq .Section "clients"}} aria-current="page"{{end}} data-i18n="OAuth clients">OAuth clients</a>
+<a href="/admin?section=tokens"{{if eq .Section "tokens"}} aria-current="page"{{end}} data-i18n="Tokens">Tokens</a>
+<a href="/admin?section=events"{{if eq .Section "events"}} aria-current="page"{{end}} data-i18n="Security events">Security events</a>
+</nav>
+{{if ne .Section "overview"}}<section class="surface admin-toolbar"><form method="get" action="/admin" class="admin-filter">
+<input type="hidden" name="section" value="{{.Section}}">
+<label><span data-i18n="Search">Search</span><input name="q" value="{{.Query}}" maxlength="128" placeholder="Search..." data-i18n-placeholder="Search..."></label>
+{{if or (eq .Section "users") (eq .Section "devices")}}<label><span data-i18n="Status">Status</span><select name="filter"><option value="" data-i18n="All">All</option><option value="active"{{if eq .Filter "active"}} selected{{end}} data-i18n="active">active</option><option value="disabled"{{if eq .Filter "disabled"}} selected{{end}} data-i18n="disabled">disabled</option>{{if eq .Section "users"}}<option value="admin"{{if eq .Filter "admin"}} selected{{end}} data-i18n="admin">admin</option>{{else}}<option value="online"{{if eq .Filter "online"}} selected{{end}} data-i18n="online">online</option><option value="offline"{{if eq .Filter "offline"}} selected{{end}} data-i18n="offline">offline</option>{{end}}</select></label>{{end}}
+{{if eq .Section "users"}}<label><span data-i18n="Sort by">Sort by</span><select name="sort"><option value="name"{{if eq .Sort "name"}} selected{{end}} data-i18n="Username">Username</option><option value="newest"{{if eq .Sort "newest"}} selected{{end}} data-i18n="Newest first">Newest first</option><option value="last-login"{{if eq .Sort "last-login"}} selected{{end}} data-i18n="Last login">Last login</option></select></label>{{end}}
+<label><span data-i18n="Rows per page">Rows per page</span><select name="size"><option value="25"{{if eq .PageSize 25}} selected{{end}}>25</option><option value="50"{{if eq .PageSize 50}} selected{{end}}>50</option><option value="100"{{if eq .PageSize 100}} selected{{end}}>100</option></select></label>
+<button class="primary" type="submit" data-i18n="Apply filters">Apply filters</button><a href="/admin?section={{.Section}}" data-i18n="Clear">Clear</a>
+</form><p class="muted"><span data-i18n="Showing">Showing</span> {{.Pager.From}}–{{.Pager.To}} / {{.Pager.Total}}</p></section>{{end}}
+{{if eq .Section "overview"}}<section class="surface" id="security-controls"><div class="section-heading"><div><span class="eyebrow" data-i18n="Security">Security</span><h2 data-i18n="Security controls">Security controls</h2></div><p data-i18n="Keep registration and runtime capabilities closed unless this Relay is intentionally operating them.">Keep registration and runtime capabilities closed unless this Relay is intentionally operating them.</p></div><div class="control-grid">
+<div class="control-card"><div class="control-card-header"><div><h3 data-i18n="Instance mode">Instance mode</h3><p><span data-i18n="Current mode">Current mode</span>: <strong data-i18n="{{.Mode}}">{{.Mode}}</strong></p></div>{{if eq .Mode "public"}}<span class="status warn" data-i18n="Public">Public</span>{{else}}<span class="status ok" data-i18n="Private">Private</span>{{end}}</div>{{if .ModeConfigured}}<div class="field-help" data-i18n="This mode is fixed by the Relay configuration. Change the configured instance mode and restart to alter it.">This mode is fixed by the Relay configuration. Change the configured instance mode and restart to alter it.</div>{{else}}<form class="setting-form" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="set-mode"><label class="field-label" for="instance-mode-select" data-i18n="Set mode">Set mode</label><select id="instance-mode-select" name="value"><option value="private"{{if eq .Mode "private"}} selected{{end}} data-i18n="Private">Private</option><option value="public"{{if eq .Mode "public"}} selected{{end}} data-i18n="Public">Public</option></select><button class="tonal" type="submit" data-i18n="Apply mode">Apply mode</button></form>{{end}}</div>
+<div class="control-card"><div class="control-card-header"><div><h3 data-i18n="Registration policy">Registration policy</h3><p data-i18n="Choose how new accounts may be created.">Choose how new accounts may be created.</p></div><span class="status {{if eq .RegistrationPolicy "open"}}ok{{else if eq .RegistrationPolicy "invite"}}warn{{end}}" data-i18n="{{.RegistrationPolicy}}">{{.RegistrationPolicy}}</span></div>{{if eq .Mode "public"}}<form class="setting-form" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="set-registration-policy"><select name="value"><option value="closed"{{if eq .RegistrationPolicy "closed"}} selected{{end}} data-i18n="Closed (admin only)">Closed (admin only)</option><option value="invite"{{if eq .RegistrationPolicy "invite"}} selected{{end}} data-i18n="Invite only">Invite only</option><option value="open"{{if eq .RegistrationPolicy "open"}} selected{{end}}{{if .RegistrationDisabled}} disabled{{end}} data-i18n="Open registration">Open registration</option></select><button class="tonal" type="submit" data-i18n="Apply registration policy">Apply registration policy</button></form><p class="field-help" data-i18n="Closed blocks self-registration including existing invites. Administrators can still create users.">Closed blocks self-registration including existing invites. Administrators can still create users.</p>{{if .RegistrationDisabled}}<p class="field-help" data-i18n="Open registration is disabled by configuration.">Open registration is disabled by configuration.</p>{{end}}{{else}}<p class="field-help" data-i18n="Available in public mode">Available in public mode</p>{{end}}<a href="/admin?section=users" data-i18n="Manage users">Manage users</a></div>
+<div class="control-card"><div class="control-card-header"><div><h3 data-i18n="DCR">DCR</h3><p data-i18n="Dynamic client registration for Agents.">Dynamic client registration for Agents.</p></div>{{if .DCREnabled}}<span class="status ok" data-i18n="Enabled">Enabled</span>{{else}}<span class="status" data-i18n="Disabled">Disabled</span>{{end}}</div><form class="setting-form" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="set-dcr"><input type="hidden" name="value" value="{{if .DCREnabled}}off{{else}}on{{end}}"><button class="tonal" type="submit">{{if .DCREnabled}}<span data-i18n="Disable DCR">Disable DCR</span>{{else}}<span data-i18n="Enable DCR">Enable DCR</span>{{end}}</button></form></div>
+<div class="control-card"><div class="control-card-header"><div><h3 data-i18n="MCP access">MCP access</h3><p data-i18n="Allow clients to invoke the workstation MCP surface.">Allow clients to invoke the workstation MCP surface.</p></div>{{if .MCPEnabled}}<span class="status ok" data-i18n="Enabled">Enabled</span>{{else}}<span class="status" data-i18n="Disabled">Disabled</span>{{end}}</div><form class="setting-form" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="set-mcp"><input type="hidden" name="value" value="{{if .MCPEnabled}}off{{else}}on{{end}}"><button class="tonal" type="submit">{{if .MCPEnabled}}<span data-i18n="Disable MCP">Disable MCP</span>{{else}}<span data-i18n="Enable MCP">Enable MCP</span>{{end}}</button></form></div>
+<div class="control-card"><div class="control-card-header"><div><h3 data-i18n="Agent access">Agent access</h3><p data-i18n="Allow workstations to maintain outbound sessions.">Allow workstations to maintain outbound sessions.</p></div>{{if .AgentEnabled}}<span class="status ok" data-i18n="Enabled">Enabled</span>{{else}}<span class="status" data-i18n="Disabled">Disabled</span>{{end}}</div><form class="setting-form" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="set-agent"><input type="hidden" name="value" value="{{if .AgentEnabled}}off{{else}}on{{end}}"><button class="tonal" type="submit">{{if .AgentEnabled}}<span data-i18n="Disable Agent">Disable Agent</span>{{else}}<span data-i18n="Enable Agent">Enable Agent</span>{{end}}</button></form></div>
+<div class="control-card"><div class="control-card-header"><div><h3 data-i18n="Emergency stop">Emergency stop</h3><p data-i18n="Block all MCP and Agent authorization immediately.">Block all MCP and Agent authorization immediately.</p></div>{{if .KillSwitch}}<span class="status bad" data-i18n="ACTIVE">ACTIVE</span>{{else}}<span class="status ok" data-i18n="Off">Off</span>{{end}}</div><form class="setting-form" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="set-kill-switch"><input type="hidden" name="value" value="{{if .KillSwitch}}off{{else}}on{{end}}">{{if .KillSwitch}}<input name="confirm" data-i18n-placeholder="type RELEASE" placeholder="type RELEASE" required>{{end}}<button class="danger" type="submit">{{if .KillSwitch}}<span data-i18n="Release kill switch">Release kill switch</span>{{else}}<span data-i18n="Emergency disable now">Emergency disable now</span>{{end}}</button></form></div>
 </div></section>
 
-<section class="surface" id="usage-controls"><div class="section-heading"><div><span class="eyebrow" data-i18n="Support">Support</span><h2 data-i18n="Relay usage and support">Relay usage and support</h2></div><p data-i18n="This optional system accounts request and response payload bytes through the Relay. It is disabled by default and never grants authority by itself.">This optional system accounts request and response payload bytes through the Relay. It is disabled by default and never grants authority by itself.</p></div><div class="control-grid"><div class="control-card"><div class="control-card-header"><div><h3 data-i18n="Traffic quota">Traffic quota</h3><p><span data-i18n="Default for new accounts">Default for new accounts</span>: <strong>{{formatBytes .UsageDefaultQuotaBytes}}</strong></p></div>{{if .UsageMeteringEnabled}}<span class="status ok" data-i18n="Enabled">Enabled</span>{{else}}<span class="status" data-i18n="Disabled by default">Disabled by default</span>{{end}}</div><div class="field-help" data-i18n="Only authenticated, user-owned MCP and Agent traffic is counted. Existing accounts keep their granted quota when this default changes.">Only authenticated, user-owned MCP and Agent traffic is counted. Existing accounts keep their granted quota when this default changes.</div><form class="setting-form" method="post" action="/admin/action"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="set-usage"><input type="hidden" name="value" value="{{if .UsageMeteringEnabled}}off{{else}}on{{end}}"><button class="tonal" type="submit">{{if .UsageMeteringEnabled}}<span data-i18n="Disable traffic quotas">Disable traffic quotas</span>{{else}}<span data-i18n="Enable traffic quotas">Enable traffic quotas</span>{{end}}</button></form><form class="setting-form" method="post" action="/admin/monetization"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="set-monetization"><input name="default_quota_bytes" type="number" min="1" max="1125899906842624" value="{{.UsageDefaultQuotaBytes}}" data-i18n-placeholder="default quota in bytes" placeholder="default quota in bytes" required><input type="text" name="adsense_client_id" value="{{.AdSenseClientID}}" data-i18n-placeholder="AdSense client ID" placeholder="AdSense client ID"><input type="text" name="adsense_slot" value="{{.AdSenseSlot}}" data-i18n-placeholder="AdSense slot ID" placeholder="AdSense slot ID"><button class="tonal" type="submit" data-i18n="Save AdSense settings">Save AdSense settings</button></form></div></div></section>
+<section class="surface" id="usage-controls"><div class="section-heading"><div><span class="eyebrow" data-i18n="Support">Support</span><h2 data-i18n="Relay usage and support">Relay usage and support</h2></div><p data-i18n="This optional system accounts request and response payload bytes through the Relay. It is disabled by default and never grants authority by itself.">This optional system accounts request and response payload bytes through the Relay. It is disabled by default and never grants authority by itself.</p></div><div class="control-grid"><div class="control-card"><div class="control-card-header"><div><h3 data-i18n="Traffic quota">Traffic quota</h3><p><span data-i18n="Default for new accounts">Default for new accounts</span>: <strong>{{formatBytes .UsageDefaultQuotaBytes}}</strong></p></div>{{if .UsageMeteringEnabled}}<span class="status ok" data-i18n="Enabled">Enabled</span>{{else}}<span class="status" data-i18n="Disabled by default">Disabled by default</span>{{end}}</div><div class="field-help" data-i18n="Only authenticated, user-owned MCP and Agent traffic is counted. Existing accounts keep their granted quota when this default changes.">Only authenticated, user-owned MCP and Agent traffic is counted. Existing accounts keep their granted quota when this default changes.</div><form class="setting-form" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="set-usage"><input type="hidden" name="value" value="{{if .UsageMeteringEnabled}}off{{else}}on{{end}}"><button class="tonal" type="submit">{{if .UsageMeteringEnabled}}<span data-i18n="Disable traffic quotas">Disable traffic quotas</span>{{else}}<span data-i18n="Enable traffic quotas">Enable traffic quotas</span>{{end}}</button></form><form class="setting-form" method="post" action="/admin/monetization"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="set-monetization"><input name="default_quota_bytes" type="number" min="1" max="1125899906842624" value="{{.UsageDefaultQuotaBytes}}" data-i18n-placeholder="default quota in bytes" placeholder="default quota in bytes" required><input type="text" name="adsense_client_id" value="{{.AdSenseClientID}}" data-i18n-placeholder="AdSense client ID" placeholder="AdSense client ID"><input type="text" name="adsense_slot" value="{{.AdSenseSlot}}" data-i18n-placeholder="AdSense slot ID" placeholder="AdSense slot ID"><button class="tonal" type="submit" data-i18n="Save AdSense settings">Save AdSense settings</button></form></div></div></section>
 
-<section class="surface table-card"><div class="section-heading table-intro"><div><span class="eyebrow" data-i18n="Activation codes">Activation codes</span><h2 data-i18n="Support codes">Support codes</h2></div><p data-i18n="Create a single-use code that adds traffic quota to one account. The plaintext is shown once and only its hash is persisted.">Create a single-use code that adds traffic quota to one account. The plaintext is shown once and only its hash is persisted.</p></div><div class="table-wrap"><form class="setting-form" method="post" action="/admin/activation-code"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="create-activation-code"><input name="value" type="number" min="1" max="1125899906842624" data-i18n-placeholder="quota in bytes" placeholder="quota in bytes" required><button class="tonal" type="submit" data-i18n="Create activation code">Create activation code</button></form><table><thead><tr><th data-i18n="Code hash">Code hash</th><th data-i18n="Quota">Quota</th><th data-i18n="Expires">Expires</th><th data-i18n="Uses">Uses</th><th data-i18n="Created by">Created by</th></tr></thead><tbody>{{range .ActivationCodes}}<tr><td><code>{{.Label}}</code></td><td>{{formatBytes .Quota}}</td><td>{{.Expires}}</td><td>{{.UsesRemaining}}</td><td>{{.CreatedBy}}</td></tr>{{else}}<tr><td colspan="5" class="muted" data-i18n="No active activation codes.">No active activation codes.</td></tr>{{end}}</tbody></table></div></section>
+{{end}}{{if eq .Section "codes"}}<section class="surface table-card"><div class="section-heading table-intro"><div><span class="eyebrow" data-i18n="Activation codes">Activation codes</span><h2 data-i18n="Support codes">Support codes</h2></div><p data-i18n="Create a single-use code that adds traffic quota to one account. The plaintext is shown once and only its hash is persisted.">Create a single-use code that adds traffic quota to one account. The plaintext is shown once and only its hash is persisted.</p></div><div class="table-wrap"><form class="setting-form" method="post" action="/admin/activation-code"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="create-activation-code"><input name="value" type="number" min="1" max="1125899906842624" data-i18n-placeholder="quota in bytes" placeholder="quota in bytes" required><button class="tonal" type="submit" data-i18n="Create activation code">Create activation code</button></form><table><thead><tr><th data-i18n="Code hash">Code hash</th><th data-i18n="Quota">Quota</th><th data-i18n="Expires">Expires</th><th data-i18n="Uses">Uses</th><th data-i18n="Created by">Created by</th></tr></thead><tbody>{{range .ActivationCodes}}<tr><td><code>{{.Label}}</code></td><td>{{formatBytes .Quota}}</td><td>{{.Expires}}</td><td>{{.UsesRemaining}}</td><td>{{.CreatedBy}}</td></tr>{{else}}<tr><td colspan="5" class="muted" data-i18n="No active activation codes.">No active activation codes.</td></tr>{{end}}</tbody></table></div></section>{{end}}
 
-<section class="surface table-card"><div class="section-heading table-intro"><div><span class="eyebrow" data-i18n="Account quotas">Account quotas</span><h2 data-i18n="Grant quota to users">Grant quota to users</h2></div><p data-i18n="Add quota manually for a user. Grants are additive and are recorded as administrator security events.">Add quota manually for a user. Grants are additive and are recorded as administrator security events.</p></div><div class="table-wrap"><table><thead><tr><th data-i18n="User">User</th><th data-i18n="Granted">Granted</th><th data-i18n="Used">Used</th><th data-i18n="Remaining">Remaining</th><th data-i18n="Action">Action</th></tr></thead><tbody>{{range .UsageUsers}}<tr><td>{{.Username}}</td><td>{{formatBytes .Quota}}</td><td>{{formatBytes .Used}}</td><td>{{formatBytes .Remaining}}</td><td><form class="inline" method="post" action="/admin/action"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="grant-quota"><input type="hidden" name="target" value="{{.ID}}"><input name="value" type="number" min="1" max="1125899906842624" data-i18n-placeholder="quota to add in bytes" placeholder="quota to add in bytes" required><button class="tonal" type="submit" data-i18n="Add quota">Add quota</button></form></td></tr>{{else}}<tr><td colspan="5" class="muted" data-i18n="No user quotas yet.">No user quotas yet.</td></tr>{{end}}</tbody></table></div></section>
+{{if eq .Section "quotas"}}<section class="surface table-card"><div class="section-heading table-intro"><div><span class="eyebrow" data-i18n="Account quotas">Account quotas</span><h2 data-i18n="Grant quota to users">Grant quota to users</h2></div><p data-i18n="Add quota manually for a user. Grants are additive and are recorded as administrator security events.">Add quota manually for a user. Grants are additive and are recorded as administrator security events.</p></div><div class="table-wrap"><table><thead><tr><th data-i18n="User">User</th><th data-i18n="Granted">Granted</th><th data-i18n="Used">Used</th><th data-i18n="Remaining">Remaining</th><th data-i18n="Action">Action</th></tr></thead><tbody>{{range .UsageUsers}}<tr><td>{{.Username}}</td><td>{{formatBytes .Quota}}</td><td>{{formatBytes .Used}}</td><td>{{formatBytes .Remaining}}</td><td><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="grant-quota"><input type="hidden" name="target" value="{{.ID}}"><input name="value" type="number" min="1" max="1125899906842624" data-i18n-placeholder="quota to add in bytes" placeholder="quota to add in bytes" required><button class="tonal" type="submit" data-i18n="Add quota">Add quota</button></form></td></tr>{{else}}<tr><td colspan="5" class="muted" data-i18n="No user quotas yet.">No user quotas yet.</td></tr>{{end}}</tbody></table></div></section>{{end}}
 
-{{if eq .Mode "public"}}<section class="surface table-card"><div class="section-heading table-intro"><div><span class="eyebrow" data-i18n="Invites">Invites</span><h2 data-i18n="Invite-only access">Invite-only access</h2></div><p data-i18n="Single-use invites allow registration while open self-registration is disabled. Invite plaintext is shown once; only a one-way hash is persisted.">Single-use invites allow registration while open self-registration is disabled. Invite plaintext is shown once; only a one-way hash is persisted.</p></div><div class="table-wrap"><form class="inline" method="post" action="/admin/invite"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="tonal" type="submit" data-i18n="Create 24-hour invite">Create 24-hour invite</button></form><table><thead><tr><th data-i18n="Handle">Handle</th><th data-i18n="Expires">Expires</th><th data-i18n="Uses">Uses</th><th data-i18n="Created by">Created by</th><th data-i18n="Action">Action</th></tr></thead><tbody>{{range .Invites}}<tr><td><code>{{.Label}}</code></td><td>{{.Expires}}</td><td>{{.UsesRemaining}}</td><td>{{.CreatedBy}}</td><td><form class="inline" method="post" action="/admin/action"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="revoke-invite"><input type="hidden" name="target" value="{{.Handle}}"><button type="submit" data-i18n="Revoke">Revoke</button></form></td></tr>{{else}}<tr><td colspan="5" class="muted" data-i18n="No active invites.">No active invites.</td></tr>{{end}}</tbody></table></div></section>{{end}}
+{{if and (eq .Mode "public") (eq .Section "invites")}}<section class="surface table-card"><div class="section-heading table-intro"><div><span class="eyebrow" data-i18n="Invites">Invites</span><h2 data-i18n="Invite-only access">Invite-only access</h2></div><p data-i18n="Single-use invites allow registration while open self-registration is disabled. Invite plaintext is shown once; only a one-way hash is persisted.">Single-use invites allow registration while open self-registration is disabled. Invite plaintext is shown once; only a one-way hash is persisted.</p></div><div class="table-wrap"><form class="inline" method="post" action="/admin/invite"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="tonal" type="submit" {{if eq .RegistrationPolicy "closed"}}disabled{{end}} data-i18n="Create 24-hour invite">Create 24-hour invite</button></form><table><thead><tr><th data-i18n="Handle">Handle</th><th data-i18n="Expires">Expires</th><th data-i18n="Uses">Uses</th><th data-i18n="Created by">Created by</th><th data-i18n="Action">Action</th></tr></thead><tbody>{{range .Invites}}<tr><td><code>{{.Label}}</code></td><td>{{.Expires}}</td><td>{{.UsesRemaining}}</td><td>{{.CreatedBy}}</td><td><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="revoke-invite"><input type="hidden" name="target" value="{{.Handle}}"><button type="submit" data-i18n="Revoke">Revoke</button></form></td></tr>{{else}}<tr><td colspan="5" class="muted" data-i18n="No active invites.">No active invites.</td></tr>{{end}}</tbody></table></div></section>{{end}}
 
 
-<section class="surface table-card"><div class="section-heading table-intro"><div><span class="eyebrow" data-i18n="Devices">Devices</span><h2 data-i18n="Registered devices">Registered devices</h2></div><p data-i18n="Disable is reversible. Revoke permanently retires the device identity so the same private key can never claim this ID again; reconnecting requires a newly generated device identity.">Disable is reversible. Revoke permanently retires the device identity so the same private key can never claim this ID again; reconnecting requires a newly generated device identity.</p></div><div class="table-wrap"><table><thead><tr><th data-i18n="Display name">Display name</th><th data-i18n="Immutable ID / route">Immutable ID / route</th><th data-i18n="Owner">Owner</th><th data-i18n="Connection">Connection</th><th data-i18n="Capabilities">Capabilities</th><th data-i18n="Actions">Actions</th></tr></thead><tbody>{{range .Devices}}<tr><td><b>{{.Name}}</b></td><td><code>{{.ID}}</code><br><small>{{.Route}}</small><br>{{if .ProofBound}}<span class="status ok" data-i18n="PoP bound">PoP bound</span>{{else}}<span class="status bad" data-i18n="legacy unbound">legacy unbound</span>{{end}}</td><td>{{.Owner}}</td><td>{{if .Online}}<span class="status ok" data-i18n="online">online</span>{{else}}<span class="muted" data-i18n="offline">offline</span>{{end}}{{if .Disabled}}<br><span class="status bad" data-i18n="disabled">disabled</span>{{end}}{{if not .LastSeen.IsZero}}<br><small><span data-i18n="last seen">last seen</span> {{.LastSeen}}</small>{{end}}{{if .InFlight}}<br><small><span data-i18n="in flight">in flight</span> {{.InFlight}}</small>{{end}}</td><td>{{if .Online}}<small>{{if .Capabilities.FilesystemRead}}<span data-i18n="filesystem read">filesystem read</span><br>{{end}}{{if .Capabilities.FilesystemWrite}}<span data-i18n="filesystem write">filesystem write</span><br>{{end}}{{if .Capabilities.Exec}}<span data-i18n="exec">exec</span>{{if .Capabilities.ExecSandbox}} ({{.Capabilities.ExecSandbox}}){{end}}<br>{{end}}{{if .Capabilities.ScreenRead}}<span data-i18n="screen read">screen read</span><br>{{end}}{{if .Capabilities.AccessibilityRead}}<span data-i18n="accessibility read">accessibility read</span><br>{{end}}{{if .Capabilities.ComputerInput}}<span data-i18n="computer input">computer input</span>{{end}}</small>{{else}}<span class="muted" data-i18n="not reported">not reported</span>{{end}}</td><td class="table-actions"><form class="inline" method="post" action="/admin/action"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="rename-device"><input type="hidden" name="target" value="{{.Route}}"><input name="value" data-i18n-placeholder="new display name" placeholder="new display name" required><button type="submit" data-i18n="Rename">Rename</button></form><form class="inline" method="post" action="/admin/action"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="disable-device"><input type="hidden" name="target" value="{{.Route}}"><input type="hidden" name="value" value="{{if .Disabled}}off{{else}}on{{end}}"><button type="submit">{{if .Disabled}}<span data-i18n="Enable">Enable</span>{{else}}<span data-i18n="Disable">Disable</span>{{end}}</button></form><form class="inline" method="post" action="/admin/action"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="revoke-device"><input type="hidden" name="target" value="{{.Route}}"><input name="confirm" data-i18n-placeholder="REVOKE" placeholder="REVOKE" required><button class="danger" type="submit" data-i18n="Revoke permanently">Revoke permanently</button></form></td></tr>{{else}}<tr><td colspan="6" class="muted" data-i18n="No devices have been claimed.">No devices have been claimed.</td></tr>{{end}}</tbody></table></div></section>
+{{if or (eq .Section "overview") (eq .Section "devices")}}<section class="surface table-card"><div class="section-heading table-intro"><div><span class="eyebrow" data-i18n="Devices">Devices</span><h2 data-i18n="Registered devices">Registered devices</h2></div><p data-i18n="Disable is reversible. Revoke permanently retires the device identity so the same private key can never claim this ID again; reconnecting requires a newly generated device identity.">Disable is reversible. Revoke permanently retires the device identity so the same private key can never claim this ID again; reconnecting requires a newly generated device identity.</p></div><div class="table-wrap"><table><thead><tr><th data-i18n="Display name">Display name</th><th data-i18n="Immutable ID / route">Immutable ID / route</th><th data-i18n="Owner">Owner</th><th data-i18n="Connection">Connection</th><th data-i18n="Capabilities">Capabilities</th><th data-i18n="Actions">Actions</th></tr></thead><tbody>{{range .Devices}}<tr><td><b>{{.Name}}</b></td><td><code>{{.ID}}</code><br><small>{{.Route}}</small><br>{{if .ProofBound}}<span class="status ok" data-i18n="PoP bound">PoP bound</span>{{else}}<span class="status bad" data-i18n="legacy unbound">legacy unbound</span>{{end}}</td><td>{{.Owner}}</td><td>{{if .Online}}<span class="status ok" data-i18n="online">online</span>{{else}}<span class="muted" data-i18n="offline">offline</span>{{end}}{{if .Disabled}}<br><span class="status bad" data-i18n="disabled">disabled</span>{{end}}{{if not .LastSeen.IsZero}}<br><small><span data-i18n="last seen">last seen</span> {{.LastSeen}}</small>{{end}}{{if .InFlight}}<br><small><span data-i18n="in flight">in flight</span> {{.InFlight}}</small>{{end}}</td><td>{{if .Online}}<small>{{if .Capabilities.FilesystemRead}}<span data-i18n="filesystem read">filesystem read</span><br>{{end}}{{if .Capabilities.FilesystemWrite}}<span data-i18n="filesystem write">filesystem write</span><br>{{end}}{{if .Capabilities.Exec}}<span data-i18n="exec">exec</span>{{if .Capabilities.ExecSandbox}} ({{.Capabilities.ExecSandbox}}){{end}}<br>{{end}}{{if .Capabilities.ScreenRead}}<span data-i18n="screen read">screen read</span><br>{{end}}{{if .Capabilities.AccessibilityRead}}<span data-i18n="accessibility read">accessibility read</span><br>{{end}}{{if .Capabilities.ComputerInput}}<span data-i18n="computer input">computer input</span>{{end}}</small>{{else}}<span class="muted" data-i18n="not reported">not reported</span>{{end}}</td><td class="table-actions"><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="rename-device"><input type="hidden" name="target" value="{{.Route}}"><input name="value" data-i18n-placeholder="new display name" placeholder="new display name" required><button type="submit" data-i18n="Rename">Rename</button></form><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="disable-device"><input type="hidden" name="target" value="{{.Route}}"><input type="hidden" name="value" value="{{if .Disabled}}off{{else}}on{{end}}"><button type="submit">{{if .Disabled}}<span data-i18n="Enable">Enable</span>{{else}}<span data-i18n="Disable">Disable</span>{{end}}</button></form><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="revoke-device"><input type="hidden" name="target" value="{{.Route}}"><input name="confirm" data-i18n-placeholder="REVOKE" placeholder="REVOKE" required><button class="danger" type="submit" data-i18n="Revoke permanently">Revoke permanently</button></form></td></tr>{{else}}<tr><td colspan="6" class="muted" data-i18n="No devices have been claimed.">No devices have been claimed.</td></tr>{{end}}</tbody></table></div></section>{{if eq .Section "overview"}}<p class="admin-preview"><a href="/admin?section=devices" data-i18n="View all devices">View all devices</a></p>{{end}}{{end}}
 
-<section class="surface table-card"><div class="section-heading table-intro"><div><span class="eyebrow" data-i18n="Users">Users</span><h2 data-i18n="User accounts">User accounts</h2></div><p data-i18n="Create and manage tenant accounts. Password rotation revokes existing credentials for that user.">Create and manage tenant accounts. Password rotation revokes existing credentials for that user.</p></div><div class="table-wrap"><form class="setting-form" method="post" action="/admin/action"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="create-user"><input name="target" autocomplete="username" data-i18n-placeholder="new username" placeholder="new username" minlength="3" maxlength="64" required><input name="value" type="password" autocomplete="new-password" data-i18n-placeholder="temporary password" placeholder="temporary password" minlength="12" required><button class="tonal" type="submit" data-i18n="Create user">Create user</button></form><table><thead><tr><th data-i18n="Username">Username</th><th data-i18n="Role / state">Role / state</th><th data-i18n="Created / last login">Created / last login</th><th data-i18n="Actions">Actions</th></tr></thead><tbody>{{range .UserList}}<tr><td><b>{{.Username}}</b></td><td>{{if .Admin}}<span class="status" data-i18n="admin">admin</span>{{end}}{{if .Disabled}}<span class="status bad" data-i18n="disabled">disabled</span>{{else}}<span class="status ok" data-i18n="active">active</span>{{end}}<br>{{.Devices}} <span data-i18n="device(s)">device(s)</span></td><td>{{.CreatedAt}}<br>{{if not .LastLoginAt.IsZero}}{{.LastLoginAt}}{{else}}<span class="muted" data-i18n="never">never</span>{{end}}</td><td class="table-actions"><form class="inline" method="post" action="/admin/action"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="disable-user"><input type="hidden" name="target" value="{{.ID}}"><input type="hidden" name="value" value="{{if .Disabled}}off{{else}}on{{end}}"><button type="submit">{{if .Disabled}}<span data-i18n="Enable">Enable</span>{{else}}<span data-i18n="Disable">Disable</span>{{end}}</button></form><form class="inline" method="post" action="/admin/action"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="logout-user"><input type="hidden" name="target" value="{{.ID}}"><button type="submit" data-i18n="Logout all">Logout all</button></form><form class="inline" method="post" action="/admin/action"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="rotate-password"><input type="hidden" name="target" value="{{.ID}}"><input name="value" type="password" data-i18n-placeholder="new password" placeholder="new password" minlength="12" required><button type="submit" data-i18n="Rotate password">Rotate password</button></form><form class="inline" method="post" action="/admin/action"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="delete-user"><input type="hidden" name="target" value="{{.ID}}"><input name="confirm" data-i18n-placeholder="DELETE" placeholder="DELETE" required><button class="danger" type="submit" data-i18n="Delete">Delete</button></form></td></tr>{{end}}</tbody></table></div></section>
+{{if eq .Section "users"}}<section class="surface table-card"><div class="section-heading table-intro"><div><span class="eyebrow" data-i18n="Users">Users</span><h2 data-i18n="User accounts">User accounts</h2></div><p data-i18n="Create and manage tenant accounts. Password rotation revokes existing credentials for that user.">Create and manage tenant accounts. Password rotation revokes existing credentials for that user.</p></div><div class="table-wrap"><details class="admin-create"><summary data-i18n="Create user">Create user</summary><form class="setting-form" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="create-user"><input name="target" autocomplete="username" data-i18n-placeholder="new username" placeholder="new username" minlength="3" maxlength="64" required><input name="value" type="password" autocomplete="new-password" data-i18n-placeholder="temporary password" placeholder="temporary password" minlength="12" maxlength="256" required><button class="tonal" type="submit" data-i18n="Create user">Create user</button></form></details><table><thead><tr><th data-i18n="Username">Username</th><th data-i18n="Role / state">Role / state</th><th data-i18n="Created / last login">Created / last login</th><th data-i18n="Actions">Actions</th></tr></thead><tbody>{{range .UserList}}<tr><td><b>{{.Username}}</b></td><td>{{if .Admin}}<span class="status" data-i18n="admin">admin</span>{{end}}{{if .Disabled}}<span class="status bad" data-i18n="disabled">disabled</span>{{else}}<span class="status ok" data-i18n="active">active</span>{{end}}<br>{{.Devices}} <span data-i18n="device(s)">device(s)</span></td><td>{{.CreatedAt}}<br>{{if not .LastLoginAt.IsZero}}{{.LastLoginAt}}{{else}}<span class="muted" data-i18n="never">never</span>{{end}}</td><td class="table-actions"><details><summary data-i18n="Actions">Actions</summary><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="disable-user"><input type="hidden" name="target" value="{{.ID}}"><input type="hidden" name="value" value="{{if .Disabled}}off{{else}}on{{end}}"><button type="submit">{{if .Disabled}}<span data-i18n="Enable">Enable</span>{{else}}<span data-i18n="Disable">Disable</span>{{end}}</button></form><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="logout-user"><input type="hidden" name="target" value="{{.ID}}"><button type="submit" data-i18n="Logout all">Logout all</button></form><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="rotate-password"><input type="hidden" name="target" value="{{.ID}}"><input name="value" type="password" data-i18n-placeholder="new password" placeholder="new password" minlength="12" required><button type="submit" data-i18n="Rotate password">Rotate password</button></form><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="delete-user"><input type="hidden" name="target" value="{{.ID}}"><input name="confirm" data-i18n-placeholder="DELETE" placeholder="DELETE" required><button class="danger" type="submit" data-i18n="Delete">Delete</button></form></details></td></tr>{{else}}<tr><td colspan="4" class="muted" data-i18n="No matching users.">No matching users.</td></tr>{{end}}</tbody></table></div></section>{{end}}
 
-<details class="surface disclosure"><summary><span data-i18n="Browser sessions">Browser sessions</span> · {{.Sessions}}</summary><p class="muted" data-i18n="Session handles are one-way identifiers; browser cookie values are never displayed.">Session handles are one-way identifiers; browser cookie values are never displayed.</p><div class="table-wrap"><table><thead><tr><th data-i18n="Handle">Handle</th><th data-i18n="User">User</th><th data-i18n="Created">Created</th><th data-i18n="Last seen">Last seen</th><th data-i18n="Expires">Expires</th><th data-i18n="Action">Action</th></tr></thead><tbody>{{range .SessionList}}<tr><td><code>{{.Label}}</code></td><td>{{.Username}}</td><td>{{.Created}}</td><td>{{.LastSeen}}</td><td>{{.Expires}}</td><td><form class="inline" method="post" action="/admin/action"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="logout-session"><input type="hidden" name="target" value="{{.Handle}}"><button type="submit" data-i18n="Log out">Log out</button></form></td></tr>{{else}}<tr><td colspan="6" class="muted" data-i18n="No active browser sessions.">No active browser sessions.</td></tr>{{end}}</tbody></table></div></details>
-<details class="surface disclosure"><summary><span data-i18n="OAuth clients and token metadata">OAuth clients and token metadata</span> · {{.OAuthClients}} <span data-i18n="clients">clients</span> / {{len .Tokens}} <span data-i18n="token records">token records</span></summary><div class="table-wrap"><table><thead><tr><th data-i18n="Client">Client</th><th data-i18n="Name / redirects">Name / redirects</th><th data-i18n="Actions">Actions</th></tr></thead><tbody>{{range .Clients}}<tr><td><code>{{.ID}}</code><br><small>{{.IssuedAt}}</small></td><td>{{.Name}}<br><small>{{join .RedirectURIs ", "}}</small></td><td><form class="inline" method="post" action="/admin/action"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="revoke-client"><input type="hidden" name="target" value="{{.ID}}"><input name="confirm" data-i18n-placeholder="REVOKE" placeholder="REVOKE" required><button class="danger" type="submit" data-i18n="Revoke client">Revoke client</button></form></td></tr>{{else}}<tr><td colspan="3" class="muted" data-i18n="No approved clients.">No approved clients.</td></tr>{{end}}</tbody></table><p><b>{{len .Tokens}}</b> <span data-i18n="active token records (metadata only; bearer values are never displayed).">active token records (metadata only; bearer values are never displayed).</span></p><table><thead><tr><th data-i18n="Handle">Handle</th><th data-i18n="Kind">Kind</th><th data-i18n="User">User</th><th data-i18n="Resource">Resource</th><th data-i18n="Expires">Expires</th><th data-i18n="Action">Action</th></tr></thead><tbody>{{range .Tokens}}<tr><td><code>{{.Label}}</code></td><td>{{.Kind}}</td><td>{{.Username}}</td><td><code>{{.Resource}}</code></td><td>{{.Expires}}</td><td><form class="inline" method="post" action="/admin/action"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="revoke-token"><input type="hidden" name="target" value="{{.Handle}}"><input name="confirm" data-i18n-placeholder="REVOKE" placeholder="REVOKE" required><button class="danger" type="submit" data-i18n="Revoke">Revoke</button></form></td></tr>{{else}}<tr><td colspan="6" class="muted" data-i18n="No active tokens.">No active tokens.</td></tr>{{end}}</tbody></table></div></details>
-<details class="surface disclosure"><summary><span data-i18n="Recent security events">Recent security events</span> · {{len .Events}}</summary><div class="table-wrap"><table><thead><tr><th data-i18n="Time">Time</th><th data-i18n="Event">Event</th><th data-i18n="User / device">User / device</th><th data-i18n="Result">Result</th></tr></thead><tbody>{{range .Events}}<tr><td>{{.Time}}</td><td>{{.Event}}</td><td>{{.User}}{{if .Device}} / {{.Device}}{{end}}</td><td>{{if .Success}}<span class="status ok" data-i18n="success">success</span>{{else}}<span class="status bad" data-i18n="failure">failure</span>{{end}}</td></tr>{{else}}<tr><td colspan="4" class="muted" data-i18n="No events recorded.">No events recorded.</td></tr>{{end}}</tbody></table></div></details>
+{{if eq .Section "sessions"}}<details class="surface disclosure" open><summary><span data-i18n="Browser sessions">Browser sessions</span> · {{.Sessions}}</summary><p class="muted" data-i18n="Session handles are one-way identifiers; browser cookie values are never displayed.">Session handles are one-way identifiers; browser cookie values are never displayed.</p><div class="table-wrap"><table><thead><tr><th data-i18n="Handle">Handle</th><th data-i18n="User">User</th><th data-i18n="Created">Created</th><th data-i18n="Last seen">Last seen</th><th data-i18n="Expires">Expires</th><th data-i18n="Action">Action</th></tr></thead><tbody>{{range .SessionList}}<tr><td><code>{{.Label}}</code></td><td>{{.Username}}</td><td>{{.Created}}</td><td>{{.LastSeen}}</td><td>{{.Expires}}</td><td><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="logout-session"><input type="hidden" name="target" value="{{.Handle}}"><button type="submit" data-i18n="Log out">Log out</button></form></td></tr>{{else}}<tr><td colspan="6" class="muted" data-i18n="No active browser sessions.">No active browser sessions.</td></tr>{{end}}</tbody></table></div></details>{{end}}
+{{if eq .Section "clients"}}<details class="surface disclosure" open><summary><span data-i18n="OAuth clients and token metadata">OAuth clients and token metadata</span> · {{.OAuthClients}} <span data-i18n="clients">clients</span></summary><div class="table-wrap"><table><thead><tr><th data-i18n="Client">Client</th><th data-i18n="Name / redirects">Name / redirects</th><th data-i18n="Actions">Actions</th></tr></thead><tbody>{{range .Clients}}<tr><td><code>{{.ID}}</code><br><small>{{.IssuedAt}}</small></td><td>{{.Name}}<br><small>{{join .RedirectURIs ", "}}</small></td><td><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="revoke-client"><input type="hidden" name="target" value="{{.ID}}"><input name="confirm" data-i18n-placeholder="REVOKE" placeholder="REVOKE" required><button class="danger" type="submit" data-i18n="Revoke client">Revoke client</button></form></td></tr>{{else}}<tr><td colspan="3" class="muted" data-i18n="No approved clients.">No approved clients.</td></tr>{{end}}</tbody></table></div></details>{{end}}{{if eq .Section "tokens"}}<details class="surface disclosure" open><summary data-i18n="Tokens">Tokens</summary><div class="table-wrap"><p><b>{{.TokenCount}}</b> <span data-i18n="active token records (metadata only; bearer values are never displayed).">active token records (metadata only; bearer values are never displayed).</span></p><table><thead><tr><th data-i18n="Handle">Handle</th><th data-i18n="Kind">Kind</th><th data-i18n="User">User</th><th data-i18n="Resource">Resource</th><th data-i18n="Expires">Expires</th><th data-i18n="Action">Action</th></tr></thead><tbody>{{range .Tokens}}<tr><td><code>{{.Label}}</code></td><td>{{.Kind}}</td><td>{{.Username}}</td><td><code>{{.Resource}}</code></td><td>{{.Expires}}</td><td><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="revoke-token"><input type="hidden" name="target" value="{{.Handle}}"><input name="confirm" data-i18n-placeholder="REVOKE" placeholder="REVOKE" required><button class="danger" type="submit" data-i18n="Revoke">Revoke</button></form></td></tr>{{else}}<tr><td colspan="6" class="muted" data-i18n="No active tokens.">No active tokens.</td></tr>{{end}}</tbody></table></div></details>{{end}}
+{{if eq .Section "events"}}<details class="surface disclosure" open><summary><span data-i18n="Recent security events">Recent security events</span> · {{len .Events}}</summary><div class="table-wrap"><table><thead><tr><th data-i18n="Time">Time</th><th data-i18n="Event">Event</th><th data-i18n="User / device">User / device</th><th data-i18n="Result">Result</th></tr></thead><tbody>{{range .Events}}<tr><td>{{.Time}}</td><td>{{.Event}}</td><td>{{.User}}{{if .Device}} / {{.Device}}{{end}}</td><td>{{if .Success}}<span class="status ok" data-i18n="success">success</span>{{else}}<span class="status bad" data-i18n="failure">failure</span>{{end}}</td></tr>{{else}}<tr><td colspan="4" class="muted" data-i18n="No events recorded.">No events recorded.</td></tr>{{end}}</tbody></table></div></details>{{end}}
+{{if ne .Section "overview"}}<nav class="admin-pagination" aria-label="Pagination">{{if .Pager.Previous}}<a class="button outlined" href="{{.Pager.Previous}}" data-i18n="Previous">Previous</a>{{else}}<span class="muted" data-i18n="Previous">Previous</span>{{end}}<span><span data-i18n="Page">Page</span> {{.Pager.Page}} / {{.Pager.Pages}}</span>{{if .Pager.Next}}<a class="button outlined" href="{{.Pager.Next}}" data-i18n="Next">Next</a>{{else}}<span class="muted" data-i18n="Next">Next</span>{{end}}</nav>{{end}}
 </main><footer class="footer"><a href="/" data-i18n="Back to home">Back to home</a><span><span data-i18n="Admin changes are recorded as security events.">Admin changes are recorded as security events.</span></span></footer></div></body></html>`))
 
 func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
@@ -319,7 +353,7 @@ func (s *Server) handleAdminLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderAdmin(w http.ResponseWriter, r *http.Request, current User) {
-	data := s.adminData(current)
+	data := s.adminData(current, parseAdminQuery(r.URL.Query()))
 	csrf := randomToken(24)
 	http.SetCookie(w, &http.Cookie{Name: adminCSRFCookie, Value: csrf, Path: "/admin", MaxAge: int(sessionLifetime.Seconds()), HttpOnly: true, Secure: s.base.Scheme == "https", SameSite: http.SameSiteStrictMode})
 	data.CSRFToken = csrf
@@ -328,91 +362,316 @@ func (s *Server) renderAdmin(w http.ResponseWriter, r *http.Request, current Use
 	_ = executeUITemplate(w, r, adminTemplate, data)
 }
 
-func (s *Server) adminData(current User) adminPageData {
+type adminQuery struct {
+	Section, Search, Filter, Sort string
+	Page, Size                    int
+}
+type adminPager struct {
+	Page, Pages, Total, From, To int
+	Previous, Next               string
+}
+
+func parseAdminQuery(values url.Values) adminQuery {
+	q := adminQuery{Section: values.Get("section"), Search: strings.TrimSpace(values.Get("q")), Filter: values.Get("filter"), Sort: values.Get("sort"), Page: 1, Size: 25}
+	switch q.Section {
+	case "users", "devices", "sessions", "clients", "tokens", "quotas", "invites", "codes", "events", "overview":
+	default:
+		q.Section = "overview"
+	}
+	if len(q.Search) > 128 {
+		q.Search = q.Search[:128]
+	}
+	switch q.Filter {
+	case "active", "disabled", "admin", "online", "offline":
+	default:
+		q.Filter = ""
+	}
+	if (q.Section == "users" && (q.Filter == "online" || q.Filter == "offline")) || (q.Section == "devices" && q.Filter == "admin") || (q.Section != "users" && q.Section != "devices") {
+		q.Filter = ""
+	}
+	if q.Section == "overview" {
+		q.Search = ""
+		q.Filter = ""
+	}
+	switch q.Sort {
+	case "name", "newest", "last-login":
+	default:
+		q.Sort = "name"
+	}
+	if n, err := strconv.Atoi(values.Get("page")); err == nil && n > 0 {
+		q.Page = n
+	}
+	if n, err := strconv.Atoi(values.Get("size")); err == nil && (n == 25 || n == 50 || n == 100) {
+		q.Size = n
+	}
+	return q
+}
+func (q adminQuery) matches(values ...string) bool {
+	needle := strings.ToLower(q.Search)
+	if needle == "" {
+		return true
+	}
+	for _, v := range values {
+		if strings.Contains(strings.ToLower(v), needle) {
+			return true
+		}
+	}
+	return false
+}
+func (q adminQuery) pageURL(page int) string {
+	v := url.Values{"section": {q.Section}, "page": {strconv.Itoa(page)}, "size": {strconv.Itoa(q.Size)}}
+	if q.Search != "" {
+		v.Set("q", q.Search)
+	}
+	if q.Filter != "" {
+		v.Set("filter", q.Filter)
+	}
+	if q.Sort != "" {
+		v.Set("sort", q.Sort)
+	}
+	return "/admin?" + v.Encode()
+}
+func adminSlice[T any](items []T, q adminQuery) ([]T, adminPager) {
+	total := len(items)
+	pages := (total + q.Size - 1) / q.Size
+	if pages < 1 {
+		pages = 1
+	}
+	page := min(max(q.Page, 1), pages)
+	start := min((page-1)*q.Size, total)
+	end := min(start+q.Size, total)
+	p := adminPager{Page: page, Pages: pages, Total: total, From: start + 1, To: end}
+	if total == 0 {
+		p.From = 0
+	}
+	if page > 1 {
+		p.Previous = q.pageURL(page - 1)
+	}
+	if page < pages {
+		p.Next = q.pageURL(page + 1)
+	}
+	return items[start:end], p
+}
+func (s *Server) adminData(current User, q adminQuery) adminPageData {
+	now := time.Now()
 	s.mu.Lock()
-	s.cleanupLocked(time.Now())
+	s.cleanupLocked(now)
 	uptime := time.Since(s.startedAt)
 	if uptime < 0 {
 		uptime = 0
 	}
-	data := adminPageData{Version: s.cfg.Version, Mode: s.cfg.Mode, ModeConfigured: s.cfg.ModeConfigured, RegistrationDisabled: s.cfg.RegistrationDisabled, PublicURL: strings.TrimRight(s.base.String(), "/"), PersistenceFault: s.persistenceFault, Uptime: uptime.Round(time.Second).String(), RegistrationEnabled: s.registrationEnabled, DCREnabled: s.dcrEnabled, MCPEnabled: s.mcpEnabled, AgentEnabled: s.agentEnabled, KillSwitch: s.killSwitch, LegacyUnboundAgents: s.cfg.AllowLegacyUnboundAgents, RetiredDevices: len(s.retiredDevices), Users: len(s.users), OAuthClients: len(s.clients), Sessions: len(s.sessions), Username: current.Username, Events: append([]SecurityEvent(nil), s.securityEvents...), UsageMeteringEnabled: s.usageMeteringEnabled, UsageDefaultQuotaBytes: s.usageDefaultQuotaBytes, AdSenseClientID: s.cfg.AdSenseClientID, AdSenseSlot: s.cfg.AdSenseSlot}
+	data := adminPageData{Section: q.Section, Query: q.Search, Filter: q.Filter, Sort: q.Sort, PageSize: q.Size, Version: s.cfg.Version, Mode: s.cfg.Mode, ModeConfigured: s.cfg.ModeConfigured, RegistrationDisabled: s.cfg.RegistrationDisabled, PublicURL: strings.TrimRight(s.base.String(), "/"), PersistenceFault: s.persistenceFault, Uptime: uptime.Round(time.Second).String(), RegistrationEnabled: s.registrationEnabled, DCREnabled: s.dcrEnabled, MCPEnabled: s.mcpEnabled, AgentEnabled: s.agentEnabled, KillSwitch: s.killSwitch, LegacyUnboundAgents: s.cfg.AllowLegacyUnboundAgents, RetiredDevices: len(s.retiredDevices), Users: len(s.users), OAuthClients: len(s.clients), Sessions: len(s.sessions), RegisteredDevices: len(s.devices), TokenCount: len(s.access) + len(s.refresh), Username: current.Username, UsageMeteringEnabled: s.usageMeteringEnabled, UsageDefaultQuotaBytes: s.usageDefaultQuotaBytes, AdSenseClientID: s.cfg.AdSenseClientID, AdSenseSlot: s.cfg.AdSenseSlot}
+	data.RegistrationPolicy = "closed"
+	if s.cfg.Mode == ModePublic {
+		if s.registrationEnabled {
+			data.RegistrationPolicy = "open"
+		} else if !s.inviteRegistrationDisabled {
+			data.RegistrationPolicy = "invite"
+		}
+	}
 	provider := s.statusProvider
-	devices := make(map[string]string, len(s.devices))
-	for name, userID := range s.devices {
-		devices[name] = userID
-	}
-	for name, userID := range devices {
-		user := s.users[userID]
-		record := s.ensureDeviceRecordLocked(name, userID)
-		data.Devices = append(data.Devices, adminDeviceView{Route: name, ID: record.ID, Name: record.DisplayName, Owner: user.Username, Disabled: s.disabledDevices[name] || record.Disabled, ProofBound: record.DevicePublicKey != ""})
-	}
-	for _, user := range s.users {
-		count := 0
-		for _, owner := range s.devices {
-			if owner == user.ID {
-				count++
+	if q.Section == "overview" || q.Section == "devices" {
+		for route, userID := range s.devices {
+			user := s.users[userID]
+			record := s.ensureDeviceRecordLocked(route, userID)
+			if q.matches(record.DisplayName, record.ID, route, user.Username) {
+				data.Devices = append(data.Devices, adminDeviceView{Route: route, ID: record.ID, Name: record.DisplayName, Owner: user.Username, Disabled: s.disabledDevices[route] || record.Disabled, ProofBound: record.DevicePublicKey != ""})
 			}
 		}
-		view := adminUserView{ID: user.ID, Username: user.Username, Admin: user.Admin, Disabled: user.Disabled, Devices: count}
-		if user.CreatedAt > 0 {
-			view.CreatedAt = time.Unix(user.CreatedAt, 0)
+	}
+	if q.Section == "users" {
+		counts := make(map[string]int, len(s.users))
+		for _, owner := range s.devices {
+			counts[owner]++
 		}
-		if user.LastLoginAt > 0 {
-			view.LastLoginAt = time.Unix(user.LastLoginAt, 0)
-		}
-		data.UserList = append(data.UserList, view)
-		usage := s.ensureUsageRecordLocked(user.ID)
-		data.UsageUsers = append(data.UsageUsers, adminUsageView{ID: user.ID, Username: user.Username, Quota: usage.QuotaBytes, Used: usage.UsedBytes, Remaining: usageRemaining(usage)})
-	}
-	for _, client := range s.clients {
-		if client.Approved {
-			data.Clients = append(data.Clients, client)
-		}
-	}
-	for handle, record := range s.access {
-		user := s.users[record.UserID]
-		data.Tokens = append(data.Tokens, adminTokenView{Handle: handle, Label: shortHandle(handle), Kind: "access", ClientID: record.ClientID, Username: user.Username, Resource: record.Resource, Expires: time.Unix(record.Expires, 0)})
-	}
-	for handle, record := range s.refresh {
-		user := s.users[record.UserID]
-		data.Tokens = append(data.Tokens, adminTokenView{Handle: handle, Label: shortHandle(handle), Kind: "refresh", ClientID: record.ClientID, Username: user.Username, Resource: record.Resource, Expires: time.Unix(record.Expires, 0)})
-	}
-	for handle, record := range s.sessions {
-		user := s.users[record.UserID]
-		data.SessionList = append(data.SessionList, adminSessionView{Handle: handle, Label: shortHandle(handle), Username: user.Username, Created: time.Unix(record.CreatedAt, 0), LastSeen: time.Unix(record.LastSeenAt, 0), Expires: time.Unix(record.Expires, 0)})
-	}
-	for handle, record := range s.invites {
-		if record.Expires > time.Now().Unix() && record.UsesRemaining > 0 {
-			data.Invites = append(data.Invites, adminInviteView{Handle: handle, Label: shortHandle(handle), Expires: time.Unix(record.Expires, 0), UsesRemaining: record.UsesRemaining, CreatedBy: record.CreatedBy})
+		for _, user := range s.users {
+			if !q.matches(user.Username, user.ID) || (q.Filter == "admin" && !user.Admin) || (q.Filter == "disabled" && !user.Disabled) || (q.Filter == "active" && user.Disabled) {
+				continue
+			}
+			view := adminUserView{ID: user.ID, Username: user.Username, Admin: user.Admin, Disabled: user.Disabled, Devices: counts[user.ID]}
+			if user.CreatedAt > 0 {
+				view.CreatedAt = time.Unix(user.CreatedAt, 0)
+			}
+			if user.LastLoginAt > 0 {
+				view.LastLoginAt = time.Unix(user.LastLoginAt, 0)
+			}
+			data.UserList = append(data.UserList, view)
 		}
 	}
-	for handle, record := range s.activationCodes {
-		if record.Expires > time.Now().Unix() && record.UsesRemaining > 0 {
-			data.ActivationCodes = append(data.ActivationCodes, adminActivationCodeView{Label: shortHandle(handle), Quota: record.QuotaBytes, Expires: time.Unix(record.Expires, 0), UsesRemaining: record.UsesRemaining, CreatedBy: record.CreatedBy})
+	if q.Section == "quotas" {
+		for _, user := range s.users {
+			if !q.matches(user.Username, user.ID) {
+				continue
+			}
+			usage, ok := s.usage[user.ID]
+			if !ok {
+				usage.QuotaBytes = s.usageDefaultQuotaBytes
+				if usage.QuotaBytes <= 0 {
+					usage.QuotaBytes = defaultUsageQuotaBytes
+				}
+			}
+			data.UsageUsers = append(data.UsageUsers, adminUsageView{ID: user.ID, Username: user.Username, Quota: usage.QuotaBytes, Used: usage.UsedBytes, Remaining: usageRemaining(usage)})
 		}
 	}
-	data.RegisteredDevices = len(data.Devices)
+	if q.Section == "clients" {
+		for _, client := range s.clients {
+			if client.Approved && q.matches(client.ID, client.Name, strings.Join(client.RedirectURIs, " ")) {
+				data.Clients = append(data.Clients, client)
+			}
+		}
+	}
+	if q.Section == "tokens" {
+		for handle, record := range s.access {
+			user := s.users[record.UserID]
+			if q.matches(user.Username, record.Resource, record.ClientID, handle) {
+				data.Tokens = append(data.Tokens, adminTokenView{Handle: handle, Label: shortHandle(handle), Kind: "access", ClientID: record.ClientID, Username: user.Username, Resource: record.Resource, Expires: time.Unix(record.Expires, 0)})
+			}
+		}
+		for handle, record := range s.refresh {
+			user := s.users[record.UserID]
+			if q.matches(user.Username, record.Resource, record.ClientID, handle) {
+				data.Tokens = append(data.Tokens, adminTokenView{Handle: handle, Label: shortHandle(handle), Kind: "refresh", ClientID: record.ClientID, Username: user.Username, Resource: record.Resource, Expires: time.Unix(record.Expires, 0)})
+			}
+		}
+	}
+	if q.Section == "sessions" {
+		for handle, record := range s.sessions {
+			user := s.users[record.UserID]
+			if q.matches(user.Username, handle) {
+				data.SessionList = append(data.SessionList, adminSessionView{Handle: handle, Label: shortHandle(handle), Username: user.Username, Created: time.Unix(record.CreatedAt, 0), LastSeen: time.Unix(record.LastSeenAt, 0), Expires: time.Unix(record.Expires, 0)})
+			}
+		}
+	}
+	if q.Section == "invites" {
+		for handle, record := range s.invites {
+			if record.Expires > now.Unix() && record.UsesRemaining > 0 && q.matches(handle, record.CreatedBy) {
+				data.Invites = append(data.Invites, adminInviteView{Handle: handle, Label: shortHandle(handle), Expires: time.Unix(record.Expires, 0), UsesRemaining: record.UsesRemaining, CreatedBy: record.CreatedBy})
+			}
+		}
+	}
+	if q.Section == "codes" {
+		for handle, record := range s.activationCodes {
+			if record.Expires > now.Unix() && record.UsesRemaining > 0 && q.matches(handle, record.CreatedBy) {
+				data.ActivationCodes = append(data.ActivationCodes, adminActivationCodeView{Label: shortHandle(handle), Quota: record.QuotaBytes, Expires: time.Unix(record.Expires, 0), UsesRemaining: record.UsesRemaining, CreatedBy: record.CreatedBy})
+			}
+		}
+	}
+	if q.Section == "events" {
+		for i := len(s.securityEvents) - 1; i >= 0; i-- {
+			event := s.securityEvents[i]
+			if q.matches(event.Event, event.User, event.Device) {
+				data.Events = append(data.Events, event)
+			}
+		}
+	}
 	s.mu.Unlock()
 	if provider != nil {
 		statuses := provider()
+		for _, status := range statuses {
+			if status.Online {
+				data.OnlineAgents++
+			}
+		}
 		for i := range data.Devices {
 			if status, ok := statuses[data.Devices[i].Route]; ok {
 				data.Devices[i].Online, data.Devices[i].ConnectedAt, data.Devices[i].LastSeen, data.Devices[i].InFlight, data.Devices[i].Capabilities = status.Online, status.ConnectedAt, status.LastSeen, status.InFlight, status.Capabilities
-				if status.Online {
-					data.OnlineAgents++
-				}
 			}
 		}
 	}
-	sort.Slice(data.Devices, func(i, j int) bool { return data.Devices[i].Name < data.Devices[j].Name })
-	sort.Slice(data.UserList, func(i, j int) bool { return data.UserList[i].Username < data.UserList[j].Username })
-	sort.Slice(data.Clients, func(i, j int) bool { return data.Clients[i].IssuedAt > data.Clients[j].IssuedAt })
-	sort.Slice(data.Tokens, func(i, j int) bool { return data.Tokens[i].Expires.Before(data.Tokens[j].Expires) })
-	sort.Slice(data.SessionList, func(i, j int) bool { return data.SessionList[i].LastSeen.After(data.SessionList[j].LastSeen) })
-	sort.Slice(data.UsageUsers, func(i, j int) bool { return data.UsageUsers[i].Username < data.UsageUsers[j].Username })
+	if q.Section == "devices" || q.Section == "overview" {
+		if q.Filter != "" {
+			filtered := data.Devices[:0]
+			for _, d := range data.Devices {
+				if (q.Filter == "online" && d.Online) || (q.Filter == "offline" && !d.Online) || (q.Filter == "disabled" && d.Disabled) || (q.Filter == "active" && !d.Disabled) {
+					filtered = append(filtered, d)
+				}
+			}
+			data.Devices = filtered
+		}
+		sort.Slice(data.Devices, func(i, j int) bool {
+			a, b := data.Devices[i], data.Devices[j]
+			if a.Name == b.Name {
+				return a.Route < b.Route
+			}
+			return a.Name < b.Name
+		})
+		if q.Section == "overview" {
+			q.Page = 1
+			q.Size = 10
+			q.Section = "devices"
+		}
+		data.Devices, data.Pager = adminSlice(data.Devices, q)
+	}
+	switch q.Section {
+	case "users":
+		sort.Slice(data.UserList, func(i, j int) bool {
+			a, b := data.UserList[i], data.UserList[j]
+			switch q.Sort {
+			case "newest":
+				if !a.CreatedAt.Equal(b.CreatedAt) {
+					return a.CreatedAt.After(b.CreatedAt)
+				}
+			case "last-login":
+				if !a.LastLoginAt.Equal(b.LastLoginAt) {
+					return a.LastLoginAt.After(b.LastLoginAt)
+				}
+			}
+			if a.Username == b.Username {
+				return a.ID < b.ID
+			}
+			return a.Username < b.Username
+		})
+		data.UserList, data.Pager = adminSlice(data.UserList, q)
+	case "quotas":
+		sort.Slice(data.UsageUsers, func(i, j int) bool { return data.UsageUsers[i].Username < data.UsageUsers[j].Username })
+		data.UsageUsers, data.Pager = adminSlice(data.UsageUsers, q)
+	case "clients":
+		sort.Slice(data.Clients, func(i, j int) bool {
+			a, b := data.Clients[i], data.Clients[j]
+			if a.IssuedAt == b.IssuedAt {
+				return a.ID < b.ID
+			}
+			return a.IssuedAt > b.IssuedAt
+		})
+		data.Clients, data.Pager = adminSlice(data.Clients, q)
+	case "tokens":
+		sort.Slice(data.Tokens, func(i, j int) bool {
+			a, b := data.Tokens[i], data.Tokens[j]
+			if a.Expires.Equal(b.Expires) {
+				return a.Handle < b.Handle
+			}
+			return a.Expires.Before(b.Expires)
+		})
+		data.Tokens, data.Pager = adminSlice(data.Tokens, q)
+	case "sessions":
+		sort.Slice(data.SessionList, func(i, j int) bool {
+			a, b := data.SessionList[i], data.SessionList[j]
+			if a.LastSeen.Equal(b.LastSeen) {
+				return a.Handle < b.Handle
+			}
+			return a.LastSeen.After(b.LastSeen)
+		})
+		data.SessionList, data.Pager = adminSlice(data.SessionList, q)
+	case "invites":
+		sort.Slice(data.Invites, func(i, j int) bool {
+			a, b := data.Invites[i], data.Invites[j]
+			if a.Expires.Equal(b.Expires) {
+				return a.Handle < b.Handle
+			}
+			return a.Expires.Before(b.Expires)
+		})
+		data.Invites, data.Pager = adminSlice(data.Invites, q)
+	case "events":
+		data.Events, data.Pager = adminSlice(data.Events, q)
+	}
 	sort.Slice(data.ActivationCodes, func(i, j int) bool { return data.ActivationCodes[i].Expires.Before(data.ActivationCodes[j].Expires) })
-	if len(data.Events) > 50 {
-		data.Events = data.Events[len(data.Events)-50:]
+	if q.Section == "codes" {
+		data.ActivationCodes, data.Pager = adminSlice(data.ActivationCodes, q)
+	}
+	if data.Section == "overview" {
+		data.ReturnURL = "/admin"
+	} else {
+		data.ReturnURL = q.pageURL(data.Pager.Page)
 	}
 	return data
 }
@@ -452,7 +711,36 @@ func (s *Server) handleAdminAction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	http.Redirect(w, r, "/admin", http.StatusSeeOther)
+	section := ""
+	switch action {
+	case "create-user", "disable-user", "delete-user", "rotate-password", "logout-user":
+		section = "users"
+	case "rename-device", "disable-device", "revoke-device":
+		section = "devices"
+	case "grant-quota":
+		section = "quotas"
+	case "logout-session":
+		section = "sessions"
+	case "revoke-client":
+		section = "clients"
+	case "revoke-token":
+		section = "tokens"
+	case "revoke-invite":
+		section = "invites"
+	}
+	location := "/admin"
+	if section != "" {
+		location = "/admin?section=" + section
+	}
+	if u, err := url.Parse(r.PostForm.Get("return_to")); err == nil && u.Scheme == "" && u.Host == "" && u.Path == "/admin" && u.Fragment == "" {
+		if u.RawQuery == "" {
+			location = "/admin"
+		} else {
+			q := parseAdminQuery(u.Query())
+			location = q.pageURL(q.Page)
+		}
+	}
+	http.Redirect(w, r, location, http.StatusSeeOther)
 }
 
 func requiresFreshAdminAuth(action, value string) bool {
@@ -462,6 +750,8 @@ func requiresFreshAdminAuth(action, value string) bool {
 	case "disable-device", "disable-user":
 		disabled, valid := parseToggle(value)
 		return valid && !disabled
+	case "set-registration-policy":
+		return value == "open" || value == "invite"
 	case "set-registration", "set-dcr", "set-mcp", "set-agent", "set-usage", "set-reward":
 		enabled, valid := parseToggle(value)
 		return valid && enabled
@@ -540,6 +830,8 @@ func persistenceRecoveryActionAllowed(action, value string) bool {
 	case "disable-device", "disable-user":
 		disabled, valid := parseToggle(value)
 		return valid && disabled
+	case "set-registration-policy":
+		return value == "closed"
 	case "set-registration", "set-dcr", "set-mcp", "set-agent", "set-usage", "set-reward":
 		enabled, valid := parseToggle(value)
 		return valid && !enabled
@@ -579,6 +871,11 @@ func (s *Server) applyAdminAction(action, target, value string, current User, r 
 		return nil
 	}
 	if action == "create-user" {
+		prepared, err, busy := s.prepareRegistration(target, value)
+		if err != nil || busy {
+			return err
+		}
+		normalized, _ := normalizeUsername(prepared.Username)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if !s.liveAdminLocked(current) {
@@ -590,14 +887,22 @@ func (s *Server) applyAdminAction(action, target, value string, current User, r 
 		if s.persistenceFault {
 			return errPersistenceRecoveryOnly
 		}
-		snapshot := s.snapshotMutableStateLocked()
-		user, err := s.createUserLocked(target, value)
-		if err != nil {
-			return err
+		if _, exists := s.usernames[normalized]; exists {
+			return errors.New("username is already registered")
 		}
-		s.recordSecurityLocked(SecurityEvent{Event: action, User: user.Username, RemoteIP: requestIP(r, s.trustedProxies), Success: true})
+		if len(s.users) >= maxUsers {
+			return errors.New("user limit reached")
+		}
+		snapshot := s.snapshotMutableStateLocked()
+		s.users[prepared.ID] = prepared
+		s.usernames[normalized] = prepared.ID
+		if s.usageMeteringEnabled {
+			s.ensureUsageRecordLocked(prepared.ID)
+		}
+		s.recordSecurityLocked(SecurityEvent{Event: action, User: prepared.Username, RemoteIP: requestIP(r, s.trustedProxies), Success: true})
 		return s.saveOrRollbackLocked(snapshot)
 	}
+
 	if action == "rotate-password" {
 		if err := validatePassword(value); err != nil {
 			return err
@@ -664,12 +969,36 @@ func (s *Server) applyAdminAction(action, target, value string, current User, r 
 		// A mode transition is a trust-boundary change. Keep registration closed
 		// until the operator explicitly enables it in a separate action.
 		s.registrationEnabled = false
+		s.inviteRegistrationDisabled = true
+	case "set-registration-policy":
+		if s.cfg.Mode != ModePublic {
+			return errInvalidAdminAction
+		}
+		switch value {
+		case "closed":
+			s.registrationEnabled = false
+			s.inviteRegistrationDisabled = true
+		case "invite":
+			s.registrationEnabled = false
+			s.inviteRegistrationDisabled = false
+		case "open":
+			if s.cfg.RegistrationDisabled {
+				return errInvalidAdminAction
+			}
+			s.registrationEnabled = true
+			s.inviteRegistrationDisabled = false
+		default:
+			return errInvalidAdminAction
+		}
 	case "set-registration":
 		state, valid := parseToggle(value)
 		if !valid || s.cfg.Mode != ModePublic || s.cfg.RegistrationDisabled {
 			return errInvalidAdminAction
 		}
 		s.registrationEnabled = state
+		if state {
+			s.inviteRegistrationDisabled = false
+		}
 	case "set-dcr":
 		state, valid := parseToggle(value)
 		if !valid {

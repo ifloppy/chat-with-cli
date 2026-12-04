@@ -174,22 +174,23 @@ type diskState struct {
 }
 
 type settingsState struct {
-	Mode                   string `json:"mode"`
-	RegistrationEnabled    bool   `json:"registration_enabled"`
-	DCREnabled             bool   `json:"dcr_enabled"`
-	MCPEnabled             bool   `json:"mcp_enabled"`
-	AgentEnabled           bool   `json:"agent_enabled"`
-	KillSwitch             bool   `json:"kill_switch"`
-	UsageConfigured        bool   `json:"usage_configured,omitempty"`
-	UsageMeteringEnabled   bool   `json:"usage_metering_enabled,omitempty"`
-	UsageDefaultQuotaBytes int64  `json:"usage_default_quota_bytes,omitempty"`
-	MonetizationConfigured bool   `json:"monetization_configured,omitempty"`
-	AdSenseClientID        string `json:"adsense_client_id,omitempty"`
-	AdSenseSlot            string `json:"adsense_slot,omitempty"`
-	AdMobAppID             string `json:"admob_app_id,omitempty"`
-	AdMobRewardUnitID      string `json:"admob_reward_unit_id,omitempty"`
-	UsageUnlockEnabled     bool   `json:"usage_unlock_enabled,omitempty"`
-	UsageUnlockEndpoint    string `json:"usage_unlock_endpoint,omitempty"`
+	Mode                       string `json:"mode"`
+	RegistrationEnabled        bool   `json:"registration_enabled"`
+	InviteRegistrationDisabled bool   `json:"invite_registration_disabled,omitempty"`
+	DCREnabled                 bool   `json:"dcr_enabled"`
+	MCPEnabled                 bool   `json:"mcp_enabled"`
+	AgentEnabled               bool   `json:"agent_enabled"`
+	KillSwitch                 bool   `json:"kill_switch"`
+	UsageConfigured            bool   `json:"usage_configured,omitempty"`
+	UsageMeteringEnabled       bool   `json:"usage_metering_enabled,omitempty"`
+	UsageDefaultQuotaBytes     int64  `json:"usage_default_quota_bytes,omitempty"`
+	MonetizationConfigured     bool   `json:"monetization_configured,omitempty"`
+	AdSenseClientID            string `json:"adsense_client_id,omitempty"`
+	AdSenseSlot                string `json:"adsense_slot,omitempty"`
+	AdMobAppID                 string `json:"admob_app_id,omitempty"`
+	AdMobRewardUnitID          string `json:"admob_reward_unit_id,omitempty"`
+	UsageUnlockEnabled         bool   `json:"usage_unlock_enabled,omitempty"`
+	UsageUnlockEndpoint        string `json:"usage_unlock_endpoint,omitempty"`
 }
 
 type SecurityEvent struct {
@@ -261,6 +262,7 @@ type Server struct {
 	passwordSlots                   chan struct{}
 	stateFile                       string
 	registrationEnabled             bool
+	inviteRegistrationDisabled      bool
 	dcrEnabled                      bool
 	mcpEnabled                      bool
 	agentEnabled                    bool
@@ -410,43 +412,44 @@ func (s *Server) ResolveOwnedMCPDevice(userID, selector string) (string, bool) {
 }
 
 type mutableStateSnapshot struct {
-	clients                map[string]Client
-	access                 map[string]tokenRecord
-	refresh                map[string]tokenRecord
-	refreshUsed            map[string]tokenRecord
-	pending                map[string]pendingAuth
-	codes                  map[string]authCode
-	users                  map[string]User
-	usernames              map[string]string
-	devices                map[string]string
-	disabledDevices        map[string]bool
-	retiredDevices         map[string]bool
-	deviceRecords          map[string]DeviceRecord
-	sessions               map[string]sessionRecord
-	ephemeralSessions      map[string]struct{}
-	invites                map[string]inviteRecord
-	usage                  map[string]usageRecord
-	activationCodes        map[string]activationCodeRecord
-	redeemedRewards        map[string]int64
-	usageDirty             bool
-	registrationEnabled    bool
-	dcrEnabled             bool
-	mcpEnabled             bool
-	agentEnabled           bool
-	killSwitch             bool
-	setupTokenHash         string
-	securityEvents         []SecurityEvent
-	mode                   string
-	usageMeteringEnabled   bool
-	usageDefaultQuotaBytes int64
-	usageConfigured        bool
-	monetizationConfigured bool
-	adsenseClientID        string
-	adsenseSlot            string
-	admobAppID             string
-	admobRewardUnitID      string
-	usageUnlockEnabled     bool
-	usageUnlockEndpoint    string
+	clients                    map[string]Client
+	access                     map[string]tokenRecord
+	refresh                    map[string]tokenRecord
+	refreshUsed                map[string]tokenRecord
+	pending                    map[string]pendingAuth
+	codes                      map[string]authCode
+	users                      map[string]User
+	usernames                  map[string]string
+	devices                    map[string]string
+	disabledDevices            map[string]bool
+	retiredDevices             map[string]bool
+	deviceRecords              map[string]DeviceRecord
+	sessions                   map[string]sessionRecord
+	ephemeralSessions          map[string]struct{}
+	invites                    map[string]inviteRecord
+	usage                      map[string]usageRecord
+	activationCodes            map[string]activationCodeRecord
+	redeemedRewards            map[string]int64
+	usageDirty                 bool
+	registrationEnabled        bool
+	inviteRegistrationDisabled bool
+	dcrEnabled                 bool
+	mcpEnabled                 bool
+	agentEnabled               bool
+	killSwitch                 bool
+	setupTokenHash             string
+	securityEvents             []SecurityEvent
+	mode                       string
+	usageMeteringEnabled       bool
+	usageDefaultQuotaBytes     int64
+	usageConfigured            bool
+	monetizationConfigured     bool
+	adsenseClientID            string
+	adsenseSlot                string
+	admobAppID                 string
+	admobRewardUnitID          string
+	usageUnlockEnabled         bool
+	usageUnlockEndpoint        string
 }
 
 func cloneMap[K comparable, V any](src map[K]V) map[K]V {
@@ -471,7 +474,7 @@ func (s *Server) snapshotMutableStateLocked() mutableStateSnapshot {
 		clients: cloneClients(s.clients), access: cloneMap(s.access), refresh: cloneMap(s.refresh), refreshUsed: cloneMap(s.refreshUsed),
 		pending: cloneMap(s.pending), codes: cloneMap(s.codes), users: cloneMap(s.users), usernames: cloneMap(s.usernames),
 		devices: cloneMap(s.devices), disabledDevices: cloneMap(s.disabledDevices), retiredDevices: cloneMap(s.retiredDevices), deviceRecords: cloneMap(s.deviceRecords), sessions: cloneMap(s.sessions), ephemeralSessions: cloneMap(s.ephemeralSessions), invites: cloneMap(s.invites), usage: cloneMap(s.usage), activationCodes: cloneMap(s.activationCodes), redeemedRewards: cloneMap(s.redeemedRewards), usageDirty: s.usageDirty,
-		registrationEnabled: s.registrationEnabled, dcrEnabled: s.dcrEnabled, mcpEnabled: s.mcpEnabled, agentEnabled: s.agentEnabled,
+		registrationEnabled: s.registrationEnabled, inviteRegistrationDisabled: s.inviteRegistrationDisabled, dcrEnabled: s.dcrEnabled, mcpEnabled: s.mcpEnabled, agentEnabled: s.agentEnabled,
 		killSwitch: s.killSwitch, usageMeteringEnabled: s.usageMeteringEnabled, usageDefaultQuotaBytes: s.usageDefaultQuotaBytes, usageConfigured: s.usageConfigured, monetizationConfigured: s.monetizationConfigured, adsenseClientID: s.cfg.AdSenseClientID, adsenseSlot: s.cfg.AdSenseSlot, admobAppID: s.cfg.AdMobAppID, admobRewardUnitID: s.cfg.AdMobRewardUnitID, usageUnlockEnabled: s.cfg.UsageUnlockEnabled, usageUnlockEndpoint: s.cfg.UsageUnlockEndpoint, setupTokenHash: s.setupTokenHash, securityEvents: append([]SecurityEvent(nil), s.securityEvents...), mode: s.cfg.Mode,
 	}
 }
@@ -481,6 +484,7 @@ func (s *Server) restoreMutableStateLocked(snapshot mutableStateSnapshot) {
 	s.pending, s.codes, s.users, s.usernames = snapshot.pending, snapshot.codes, snapshot.users, snapshot.usernames
 	s.devices, s.disabledDevices, s.retiredDevices, s.deviceRecords, s.sessions, s.ephemeralSessions, s.invites = snapshot.devices, snapshot.disabledDevices, snapshot.retiredDevices, snapshot.deviceRecords, snapshot.sessions, snapshot.ephemeralSessions, snapshot.invites
 	s.usage, s.activationCodes, s.redeemedRewards, s.usageDirty = snapshot.usage, snapshot.activationCodes, snapshot.redeemedRewards, snapshot.usageDirty
+	s.inviteRegistrationDisabled = snapshot.inviteRegistrationDisabled
 	s.registrationEnabled, s.dcrEnabled, s.mcpEnabled, s.agentEnabled = snapshot.registrationEnabled, snapshot.dcrEnabled, snapshot.mcpEnabled, snapshot.agentEnabled
 	s.killSwitch, s.usageMeteringEnabled, s.usageDefaultQuotaBytes, s.usageConfigured, s.monetizationConfigured = snapshot.killSwitch, snapshot.usageMeteringEnabled, snapshot.usageDefaultQuotaBytes, snapshot.usageConfigured, snapshot.monetizationConfigured
 	s.cfg.AdSenseClientID, s.cfg.AdSenseSlot, s.cfg.AdMobAppID, s.cfg.AdMobRewardUnitID = snapshot.adsenseClientID, snapshot.adsenseSlot, snapshot.admobAppID, snapshot.admobRewardUnitID
@@ -965,6 +969,7 @@ func (s *Server) load() error {
 				s.monetizationConfigured = true
 			}
 			s.registrationEnabled = state.Settings.RegistrationEnabled && s.cfg.Mode == ModePublic && !s.cfg.RegistrationDisabled
+			s.inviteRegistrationDisabled = state.Settings.InviteRegistrationDisabled || (state.Settings.Mode == ModePrivate && s.cfg.Mode == ModePublic)
 			s.dcrEnabled = state.Settings.DCREnabled
 			s.mcpEnabled = state.Settings.MCPEnabled
 			s.agentEnabled = state.Settings.AgentEnabled
@@ -1050,7 +1055,7 @@ func (s *Server) saveLockedUnlocked() error {
 	state := diskState{
 		Clients: s.clients, Access: s.access, Refresh: s.refresh, RefreshUsed: s.refreshUsed,
 		Users: s.users, Devices: s.devices, DisabledDevices: s.disabledDevices, RetiredDevices: s.retiredDevices, DeviceRecords: s.deviceRecords, Sessions: s.sessions, Invites: s.invites,
-		Settings:       &settingsState{Mode: s.cfg.Mode, RegistrationEnabled: registrationEnabled, DCREnabled: s.dcrEnabled, MCPEnabled: s.mcpEnabled, AgentEnabled: s.agentEnabled, KillSwitch: s.killSwitch, UsageConfigured: s.usageConfigured, UsageMeteringEnabled: s.usageMeteringEnabled, UsageDefaultQuotaBytes: s.usageDefaultQuotaBytes, MonetizationConfigured: s.monetizationConfigured, AdSenseClientID: s.cfg.AdSenseClientID, AdSenseSlot: s.cfg.AdSenseSlot, AdMobAppID: s.cfg.AdMobAppID, AdMobRewardUnitID: s.cfg.AdMobRewardUnitID, UsageUnlockEnabled: s.cfg.UsageUnlockEnabled, UsageUnlockEndpoint: s.cfg.UsageUnlockEndpoint},
+		Settings:       &settingsState{Mode: s.cfg.Mode, RegistrationEnabled: registrationEnabled, InviteRegistrationDisabled: s.inviteRegistrationDisabled, DCREnabled: s.dcrEnabled, MCPEnabled: s.mcpEnabled, AgentEnabled: s.agentEnabled, KillSwitch: s.killSwitch, UsageConfigured: s.usageConfigured, UsageMeteringEnabled: s.usageMeteringEnabled, UsageDefaultQuotaBytes: s.usageDefaultQuotaBytes, MonetizationConfigured: s.monetizationConfigured, AdSenseClientID: s.cfg.AdSenseClientID, AdSenseSlot: s.cfg.AdSenseSlot, AdMobAppID: s.cfg.AdMobAppID, AdMobRewardUnitID: s.cfg.AdMobRewardUnitID, UsageUnlockEnabled: s.cfg.UsageUnlockEnabled, UsageUnlockEndpoint: s.cfg.UsageUnlockEndpoint},
 		SecurityEvents: append([]SecurityEvent(nil), s.securityEvents...),
 	}
 	data, err := json.MarshalIndent(state, "", "  ")

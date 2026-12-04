@@ -19,6 +19,9 @@ func (s *Server) registrationPolicyLocked(now time.Time) (open, inviteOnly bool)
 	if s.registrationEnabled {
 		return true, false
 	}
+	if s.inviteRegistrationDisabled {
+		return false, false
+	}
 	unix := now.Unix()
 	for _, invite := range s.invites {
 		if invite.Expires > unix && invite.UsesRemaining > 0 {
@@ -34,6 +37,9 @@ func (s *Server) consumeInviteLocked(code string, now time.Time) bool {
 	}
 	if s.registrationEnabled {
 		return true
+	}
+	if s.inviteRegistrationDisabled {
+		return false
 	}
 	code = strings.TrimSpace(code)
 	if len(code) < 16 || len(code) > 256 {
@@ -81,7 +87,7 @@ func (s *Server) handleAdminInvite(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	expires := now.Add(inviteLifetime)
 	s.mu.Lock()
-	if !s.liveAdminLocked(current) || s.cfg.Mode != ModePublic || s.persistenceFault {
+	if !s.liveAdminLocked(current) || s.cfg.Mode != ModePublic || s.persistenceFault || s.inviteRegistrationDisabled {
 		s.mu.Unlock()
 		http.Error(w, "public invite creation is unavailable", http.StatusForbidden)
 		return

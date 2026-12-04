@@ -43,3 +43,25 @@ The dashboard is an operator control plane, not a cryptographic boundary from
 the operator and not a replacement for OS permissions. A running Agent's local
 capability policy and desktop Portal consent still apply. Normal users use
 `/account` for tenant-scoped device/session/token-family management.
+
+## Public instances and larger user lists
+
+The dashboard uses separate server-rendered, searchable pages for users,
+devices, sessions, OAuth clients, token metadata, quotas, invites, activation
+codes and events. Each list has a bounded page size (25/50/100); user lists
+also support status/role filtering and sorting. These pages are not a database
+migration: the current Relay retains its existing persisted state and 4,096
+account capacity.
+
+In public mode the registration policy has three states:
+
+- **Closed (admin only):** no self-registration, even with previously issued
+  invites. Administrators can create ordinary user accounts from the Users tab.
+- **Invite only:** valid single-use invites permit self-registration.
+- **Open registration:** anyone can register subject to existing abuse limits.
+
+The policy is persisted. Re-enabling self-registration requires recent
+administrator authentication; closing it does not. A private-to-public mode
+transition defaults to completely closed registration. Existing users and
+their devices are retained. The legacy disable-registration config override
+continues to prevent open registration.
