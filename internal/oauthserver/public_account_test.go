@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -386,5 +387,37 @@ func TestInstallScriptRoutePointsToCanonicalReviewedScript(t *testing.T) {
 	want := "https://github.com/ifloppy/chat-with-cli/raw/refs/heads/main/install.sh"
 	if got := rr.Header().Get("Location"); got != want {
 		t.Fatalf("install route location=%q want=%q", got, want)
+	}
+}
+
+func TestWindowsInstallerBootstrap(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(Config{PublicURL: "http://127.0.0.1:19210", StateDir: dir, Mode: ModePublic})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	mux := http.NewServeMux()
+	s.RegisterRoutes(mux)
+	get := func() *httptest.ResponseRecorder {
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, s.absolute("/install.ps1"), nil))
+		return rr
+	}
+	if rr := get(); rr.Code != http.StatusNotFound {
+		t.Fatalf("unprovisioned bootstrap: %d", rr.Code)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "downloads"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "downloads", windowsPackageName), []byte("package"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rr := get()
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), s.absolute("/downloads/"+windowsPackageName)) || !strings.Contains(rr.Body.String(), "finally") {
+		t.Fatalf("invalid bootstrap: %d %s", rr.Code, rr.Body.String())
+	}
+	if cmd := windowsInstallCommand("https://example.com"); cmd != "irm 'https://example.com/install.ps1' | iex" {
+		t.Fatalf("unexpected command: %s", cmd)
 	}
 }

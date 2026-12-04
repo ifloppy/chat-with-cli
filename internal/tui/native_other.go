@@ -1,4 +1,4 @@
-//go:build !android
+//go:build !android && !windows
 
 package tui
 
@@ -11,3 +11,5 @@ func startNativeAgent(_, _ string) error {
 }
 
 func readNativeAgentLogs(_ string, _ int) []string { return nil }
+
+func nativeServiceState() serviceState { return serviceState{Label: "no managed Agent"} }

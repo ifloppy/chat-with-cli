@@ -28,12 +28,12 @@ the signed-in user and should be used only for explicitly trusted devices.
 The default is the configured read-write profile for new devices.
 Use `-Foreground` for interactive approvals, `-NoStart` for installation
 without registering/starting a task, `-ManualOAuth` for manual callback entry,
-and `-LoginAgain` to renew OAuth. Existing config is not overwritten.
+and `-LoginAgain` to renew OAuth. Existing config is not overwritten. Re-running the installer offers Resume or Edit workstation settings, including after interrupted OAuth. OAuth failures offer retry/manual OAuth/settings. The installer adds its executable directory to the per-user PATH.
 When an executable is not bundled, the script downloads a release containing
 Windows assets and verifies it against its SHA256SUMS. Use `-Binary` for a
 trusted local build, or `-Version` for a specific published tag.
 
-The scheduled task starts at user logon, restarts on failure, and does not
+The TUI background start uses Windows Task Scheduler, not systemd; it reuses an existing matching task or registers an on-demand task. The installer-created scheduled task starts at user logon, restarts on failure, and does not
 require SYSTEM privileges. It does not enable automatic Windows sign-in or
 power on a shut-down machine. Check the device's online status after setup.
 

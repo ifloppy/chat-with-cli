@@ -713,7 +713,7 @@ const appJS = `
       "Alternatively, extract the ZIP, open PowerShell in that folder, and run:": "也可以手动解压 ZIP，在该目录打开 PowerShell 并运行：",
       "The installer creates a read-write profile without an extra shell sandbox and asks for confirmation. Foreground mode uses local interactive approvals. No administrator access is required. Native Windows ARM64 and full Windows GUI control are not currently supported.": "安装器创建不含额外 Shell 沙盒的读写配置，并要求确认。前台模式使用本地交互式授权，无需管理员权限。暂不支持原生 Windows ARM64 和完整的 Windows 图形界面控制。",
       "Optional: unattended startup or existing installation": "可选：无人值守启动或已有安装",
-      "For a fresh background installation, omit -Foreground. It starts a per-user scheduled task at Windows sign-in. For an existing installation, omit -Relay as well to preserve its configuration; stop any running Agent before starting another.": "首次后台安装时省略 -Foreground，即会创建当前用户登录自启动的计划任务。若已安装，还应省略 -Relay 以保留原配置；启动另一 Agent 前先停止正在运行的实例。",
+      "For background installation, omit -Foreground. This starts a per-user scheduled task at Windows sign-in. For an existing installation, rerun the same installer to resume or edit settings; stop any running Agent before starting another.": "后台安装时省略 -Foreground，即会创建当前用户登录自启动的计划任务。已有安装可重复运行同一安装器以继续配置或编辑设置；启动另一 Agent 前先停止正在运行的实例。",
       "The Windows backend supports command-line tasks and downstream MCPs; it is not a native Windows desktop-control backend.": "Windows 后端支持命令行任务及下游 MCP，并非原生 Windows 桌面控制后端。",
       "Windows installation guide": "Windows 安装指南",
       "In Termux, install the prerequisites and the native Android build. Do not use the Linux arm64 binary.": "在 Termux 中安装依赖和原生 Android 版本，不要使用 Linux arm64 二进制。",

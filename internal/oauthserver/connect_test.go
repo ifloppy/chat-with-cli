@@ -54,7 +54,7 @@ func TestConnectPlatformAndMCPGuides(t *testing.T) {
 		t.Fatal(err)
 	}
 	body = page()
-	for _, text := range []string{"id=\"windows-install-command\"", "data-copy-target=\"windows-install-command\"", "https://relay.example/downloads/" + windowsPackageName, "Invoke-WebRequest", "Expand-Archive", "-Relay 'https://relay.example' -Foreground"} {
+	for _, text := range []string{"id=\"windows-install-command\"", "data-copy-target=\"windows-install-command\"", "irm 'https://relay.example/install.ps1' | iex", "-Relay 'https://relay.example' -Foreground"} {
 		if !strings.Contains(body, text) {
 			t.Errorf("missing Windows installer content %q", text)
 		}

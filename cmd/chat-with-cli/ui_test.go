@@ -587,3 +587,32 @@ func TestAccountSessionStatusExplainsPermanentlyRevokedIdentity(t *testing.T) {
 		t.Fatalf("revoked account status=%q", status)
 	}
 }
+
+func TestRepeatedAgentSetupPreservesConfigurationAndIdentity(t *testing.T) {
+	base := t.TempDir()
+	root := t.TempDir()
+	configPath := filepath.Join(base, "config.toml")
+	args := []string{"--config", configPath, "--state-dir", filepath.Join(base, "state"), "--credentials", filepath.Join(base, "credentials.json"), "--relay", "https://relay.example.test", "--root", root, "--device", "resume-test", "--profile", "read-only"}
+	if err := runAgentSetup(args); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runAgentSetup(args); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	after, err := os.ReadFile(configPath)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("resume changed config: %v", err)
+	}
+	changed := append(append([]string(nil), args...), "--device", "another-device")
+	if err := runAgentSetup(changed); err == nil || !strings.Contains(err.Error(), "--interactive") {
+		t.Fatalf("settings replacement not gated: %v", err)
+	}
+	after, err = os.ReadFile(configPath)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("rejected setup changed config: %v", err)
+	}
+}

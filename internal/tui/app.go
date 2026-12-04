@@ -34,6 +34,10 @@ type snapshot struct {
 type snapshotMsg snapshot
 type tickMsg struct{}
 type noticeMsg string
+type managedAuthorizationMsg struct {
+	err    error
+	binary string
+}
 type commandDoneMsg struct {
 	action string
 	err    error
@@ -91,7 +95,7 @@ func readSnapshot(configPath, registryPath string) tea.Cmd {
 		if !state.Active && s.agentProcess {
 			s.service = "local Agent detected (Relay link unverified)"
 		}
-		if !state.Active && !s.agentProcess && !state.Installed {
+		if !state.Active && !s.agentProcess && !state.Installed && state.Label == "no managed Agent" {
 			s.service = "Agent not running"
 		}
 		if nativeAgentBackend {
@@ -143,6 +147,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tickMsg:
 		return m, tea.Batch(readSnapshot(m.configPath, m.path), refreshCmd())
+	case managedAuthorizationMsg:
+		if v.err != nil {
+			m.startingAgent = false
+			m.notice = "Authorization failed. Press c to retry or o to edit settings / use manual OAuth."
+			return m, readSnapshot(m.configPath, m.path)
+		}
+		m.notice = "Starting managed Agent in background..."
+		return m, func() tea.Msg {
+			return commandDoneMsg{action: "Managed Agent start", err: startManagedAgent(v.binary, m.configPath)}
+		}
 	case commandDoneMsg:
 		if v.action == "Managed Agent start" {
 			m.startingAgent = false
@@ -179,13 +193,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.confirmServiceStart {
 			m.confirmServiceStart = false
 			if key == "y" || key == "Y" {
-				return m, func() tea.Msg {
-					out, err := exec.Command("systemctl", "--user", "start", "chat-with-cli-agent.service").CombinedOutput()
-					if err != nil {
-						return commandDoneMsg{action: "Start user service (" + truncate(string(out), 120) + ")", err: err}
-					}
-					return commandDoneMsg{action: "User service started"}
-				}
+				return m.Update(tea.KeyPressMsg(tea.Key{Code: 'c', Text: "c"}))
 			}
 			m.notice = "Service start canceled"
 			return m, nil
@@ -252,20 +260,21 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.notice = "Configure a workstation first: press o to open the setup menu."
 				return m, nil
 			}
-			m.startingAgent = true
-			m.notice = "Starting managed Agent in background..."
-			return m, func() tea.Msg {
-				binary, err := os.Executable()
-				if err != nil {
-					return commandDoneMsg{action: "Managed Agent start", err: err}
-				}
-				return commandDoneMsg{action: "Managed Agent start", err: startManagedAgent(binary, m.configPath)}
+			binary, err := os.Executable()
+			if err != nil {
+				m.notice = err.Error()
+				return m, nil
 			}
+			m.startingAgent = true
+			m.notice = "Checking OAuth authorization..."
+			return m, tea.ExecProcess(exec.Command(binary, "login", "--ensure", "--config", m.configPath), func(err error) tea.Msg {
+				return managedAuthorizationMsg{err: err, binary: binary}
+			})
 		case "o":
 			return m, tea.ExecProcess(exec.Command(os.Args[0], "menu"), func(err error) tea.Msg { return commandDoneMsg{action: "Setup menu", err: err} })
 		case "s":
 			if nativeAgentBackend {
-				m.notice = "No systemd on Android; use c to start the detached Agent."
+				m.notice = "No systemd on this platform; use c to start the managed Agent."
 				return m, nil
 			}
 			if !m.data.serviceInstalled {
@@ -531,7 +540,7 @@ func (m *Model) View() tea.View {
 	case 2:
 		source := "Runtime (systemd journal)"
 		if nativeAgentBackend {
-			source = "Runtime (detached Agent log)"
+			source = "Runtime (native Agent)"
 		}
 		lines := m.data.logs
 		if m.logMode == 1 {
@@ -557,7 +566,7 @@ func (m *Model) View() tea.View {
 		b.WriteString("  Existing advanced setup: chat-with-cli menu\n")
 		b.WriteString("  CLI alternative: chat-with-cli mcp list|add|enable|disable|remove\n")
 		if nativeAgentBackend {
-			b.WriteString("  Service management: native detached process (no systemd)\n")
+			b.WriteString("  Service management: native Agent backend (no systemd)\n")
 		} else {
 			b.WriteString("  Service management: systemctl --user status chat-with-cli-agent\n")
 		}

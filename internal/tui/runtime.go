@@ -29,7 +29,7 @@ type serviceState struct {
 func systemdServiceState() serviceState {
 	state := serviceState{Label: "no managed Agent"}
 	if nativeAgentBackend {
-		return state
+		return nativeServiceState()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()

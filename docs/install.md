@@ -157,3 +157,14 @@ and review release provenance for high-value deployments.
 ### Updating native Termux
 
 Run `chat-with-cli update` to install the latest checksum-verified Android ARM64 release, or `chat-with-cli update --check` to preview. The running Agent is not restarted; restart it explicitly to use the new binary. No root or local compiler is required.
+
+
+### Resume interrupted setup (all workstation platforms)
+
+Repeat the same `chat-with-cli agent setup` command to resume without
+replacing identical settings or the device identity. To review or change
+existing settings, run `chat-with-cli agent setup --interactive` in a local
+terminal. The TUI setup menu is also available on every supported workstation.
+Use `chat-with-cli login --ensure` to reuse or refresh the existing OAuth
+session or complete authorization if it is missing. If browser authorization
+fails, retry or use `chat-with-cli login --ensure --manual-oauth`.

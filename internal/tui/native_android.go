@@ -116,3 +116,5 @@ func readNativeAgentLogs(configPath string, limit int) []string {
 	}
 	return lines
 }
+
+func nativeServiceState() serviceState { return serviceState{Label: "no managed Agent"} }

@@ -33,9 +33,17 @@ $taskName = 'Chat-With-CLI Agent-' + $user.User.Value
 $assetName = 'chat-with-cli-windows-amd64.exe'
 $repo = 'ifloppy/chat-with-cli'
 $existingConfig = Test-Path -LiteralPath $config -PathType Leaf
-if ($existingConfig) {
-    foreach ($key in @('Relay','Device','Workspace')) {
-        if ($PSBoundParameters.ContainsKey($key)) { throw "Existing configuration is preserved. Change $key in CWC settings before rerunning, rather than silently replacing identity or permissions." }
+# Existing configuration is not proof of completed onboarding.
+# Never overwrite device identity or permissions on a retry.
+function Add-CwcPath {
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $parts = @($userPath -split ';' | Where-Object { $_ })
+    $normalized = $InstallDir.TrimEnd([char]92)
+    if (-not ($parts | Where-Object { [Environment]::ExpandEnvironmentVariables($_.Trim('"')).TrimEnd([char]92) -ieq $normalized })) {
+        [Environment]::SetEnvironmentVariable('Path', (($parts + $InstallDir) -join ';'), 'User')
+    }
+    if (-not ($env:Path -split ';' | Where-Object { $_.TrimEnd([char]92) -ieq $normalized })) {
+        $env:Path = "$InstallDir;$env:Path"
     }
 }
 function Invoke-Cwc {
@@ -57,7 +65,12 @@ function Confirm-Checksum {
 }
 Write-Host "Install path: $exe"
 Write-Host "Config:       $config"
-if ($existingConfig) { Write-Host 'Existing device configuration and credentials will be preserved.' }
+if ($existingConfig) {
+    Write-Host 'Existing device configuration and credentials will be preserved. Incomplete authorization can be resumed.'
+    if ($PSBoundParameters.ContainsKey('Relay') -or $PSBoundParameters.ContainsKey('Device') -or $PSBoundParameters.ContainsKey('Workspace')) {
+        Write-Host 'Existing settings take precedence over installer defaults. Choose Edit settings below to change them.'
+    }
+}
 else {
     Write-Host "Relay:        $Relay"
     Write-Host "Device:       $Device"
@@ -127,7 +140,11 @@ try {
             throw 'An existing task with this name has a different executable. Refusing to replace it.'
         }
         if ($oldTask.State -eq 'Running') {
-            if ($Foreground -or $NoStart) { throw 'Stop the existing scheduled Agent before using -Foreground or -NoStart.' }
+            if ($Foreground -or $NoStart) {
+                if ($Yes) { throw 'An existing scheduled Agent is running. Stop it explicitly before using -Foreground or -NoStart.' }
+                $stop = Read-Host 'An existing scheduled Agent is running. Stop it and continue? [y/N]'
+                if ($stop -notin @('y','Y','yes','YES')) { Write-Host 'Cancelled; existing Agent unchanged.'; return }
+            }
             Stop-ScheduledTask -TaskName $taskName
             $stopped = $true
             $deadline = (Get-Date).AddSeconds(15)
@@ -147,23 +164,43 @@ try {
             } finally { Remove-Item -LiteralPath $next -Force -ErrorAction SilentlyContinue }
         }
     } else { Copy-Item -LiteralPath $staged -Destination $exe; $replaced = $true }
+    Add-CwcPath
+    if ($existingConfig -and -not $Yes) {
+        $choice = Read-Host 'Resume existing setup [R], edit workstation settings [E], or cancel [C] (default R)'
+        switch -Regex ($choice) {
+            '^(e|edit)$' { Invoke-Cwc @('agent','setup','--interactive','--config',$config); $LoginAgain = $true }
+            '^(c|cancel)$' { return }
+            '^($|r|resume)$' {}
+            default { throw 'Unknown choice. Run the installer again to resume.' }
+        }
+    }
     if (-not $existingConfig) {
         New-Item -ItemType Directory -Force -Path $Workspace | Out-Null
         Invoke-Cwc @('agent','setup','--config',$config,'--relay',$Relay,'--device',$Device,'--root',$Workspace,'--profile','read-write','--exec-sandbox','none')
     }
-    # Login on every install attempt, including a retry after interrupted setup.
-    # CWC reuses valid cached credentials via its normal agent authorization path.
-    $credentialPath = Join-Path (Split-Path -Parent $config) 'credentials.json'
-    if ($LoginAgain -or -not (Test-Path -LiteralPath $credentialPath -PathType Leaf)) {
-        $loginArgs = @('login','--config',$config)
-        if ($ManualOAuth) { $loginArgs += '--manual-oauth' }
-        Invoke-Cwc $loginArgs
-    } else {
-        Write-Host 'Existing credentials detected. Use -LoginAgain if authorization must be renewed.'
-    }
+    # Authorize the configured resource, not merely the existence of a credential file.
+    $loginArgs = @('login','--config',$config)
+    if (-not $LoginAgain) { $loginArgs += '--ensure' }
+    if ($ManualOAuth) { $loginArgs += '--manual-oauth' }
+    while ($true) {
+            try { Invoke-Cwc $loginArgs; break }
+            catch {
+                Write-Warning $_
+                if ($Yes) { throw }
+                $retry = Read-Host 'OAuth failed. Retry [R], manual OAuth [M], edit settings [E], or exit and resume later [Q] (default Q)'
+                switch -Regex ($retry) {
+                    '^(r|retry)$' {}
+                    '^(m|manual)$' { $ManualOAuth = $true; if ($loginArgs -notcontains '--manual-oauth') { $loginArgs += '--manual-oauth' } }
+                    '^(e|edit)$' { Invoke-Cwc @('agent','setup','--interactive','--config',$config) }
+                    default { throw }
+                }
+            }
+        }
     if ($Foreground) {
         $success = $true
-        Invoke-Cwc @('connect','--config',$config,'--approval-mode=ask')
+        $connectArgs = @('connect','--config',$config,'--approval-mode=ask')
+        if ($ManualOAuth) { $connectArgs += '--manual-oauth' }
+        Invoke-Cwc $connectArgs
         return
     }
     if ($NoStart) {

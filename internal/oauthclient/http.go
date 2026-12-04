@@ -2,13 +2,17 @@ package oauthclient
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 )
 
 type HTTPStatusError struct {
@@ -121,5 +125,24 @@ func safeHTTPError(err error) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return context.DeadlineExceeded
 	}
-	return errors.New("OAuth HTTP request failed")
+	// Do not include raw errors: URLs can contain authorization codes, and
+	// remote/proxy errors can echo secrets. Report only safe categories.
+	var dns *net.DNSError
+	var authority x509.UnknownAuthorityError
+	var hostname x509.HostnameError
+	var certificate x509.CertificateInvalidError
+	var tlsHeader tls.RecordHeaderError
+	var network net.Error
+	detail := "network or proxy failure; check Relay connectivity"
+	switch {
+	case errors.As(err, &dns):
+		detail = "DNS lookup failed; check DNS and proxy settings"
+	case errors.As(err, &authority), errors.As(err, &hostname), errors.As(err, &certificate), errors.As(err, &tlsHeader):
+		detail = "TLS certificate or handshake failed; check trust, clock and proxy"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		detail = "connection refused; check Relay and proxy availability"
+	case errors.As(err, &network) && network.Timeout():
+		detail = "network timeout; check Relay connectivity and proxy"
+	}
+	return fmt.Errorf("OAuth HTTP request failed: %s", detail)
 }

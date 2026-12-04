@@ -151,6 +151,17 @@ func (v Values) Strings(keys ...string) []string {
 	return values
 }
 
+// MatchesGenerated reports whether all the requested canonical values are
+// already stored. Unknown existing keys are preserved by callers.
+func (v Values) MatchesGenerated(want map[string]any) bool {
+	for k, value := range want {
+		if raw, ok := v.Raw(k); !ok || raw != formatValue(value) {
+			return false
+		}
+	}
+	return true
+}
+
 func Write(path string, values map[string]any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err

@@ -229,6 +229,7 @@ func interactiveAccountMenu(reader *bufio.Reader, writer io.Writer) error {
 		}
 		fmt.Fprintln(writer, "\n  1  Login / re-authorize")
 		fmt.Fprintln(writer, "  2  Logout")
+		fmt.Fprintln(writer, "  3  Login with manual OAuth callback")
 		fmt.Fprintln(writer, "  b  Back")
 		choice, promptErr := uiPrompt(reader, writer, "Choose an action", "b")
 		if promptErr != nil {
@@ -237,6 +238,12 @@ func interactiveAccountMenu(reader *bufio.Reader, writer io.Writer) error {
 		switch strings.ToLower(strings.TrimSpace(choice)) {
 		case "1", "login", "l":
 			if err := runLogin(nil); err != nil {
+				fmt.Fprintf(writer, "\nLogin failed: %v\n", err)
+			} else {
+				fmt.Fprintln(writer, "\nLogin complete.")
+			}
+		case "3", "manual":
+			if err := runLogin([]string{"--manual-oauth"}); err != nil {
 				fmt.Fprintf(writer, "\nLogin failed: %v\n", err)
 			} else {
 				fmt.Fprintln(writer, "\nLogin complete.")
@@ -250,7 +257,7 @@ func interactiveAccountMenu(reader *bufio.Reader, writer io.Writer) error {
 		case "b", "back", "q", "quit", "0":
 			return nil
 		default:
-			fmt.Fprintln(writer, "Please choose 1, 2, or b.")
+			fmt.Fprintln(writer, "Please choose 1, 2, 3, or b.")
 		}
 	}
 }
@@ -565,7 +572,10 @@ func configuredLandlockConflict(configPath string) (error, error) {
 }
 
 func interactiveAgentSetup(reader *bufio.Reader, writer io.Writer) error {
-	configPath := oauthclient.DefaultConfigPath()
+	return interactiveAgentSetupAt(reader, writer, oauthclient.DefaultConfigPath())
+}
+
+func interactiveAgentSetupAt(reader *bufio.Reader, writer io.Writer, configPath string) error {
 	values, err := config.LoadOptional(configPath)
 	if err != nil {
 		return fmt.Errorf("load existing workstation configuration: %w", err)
@@ -644,9 +654,12 @@ func interactiveAgentSetup(reader *bufio.Reader, writer io.Writer) error {
 			}
 		}
 	}
-	installSystemd, err := uiPrompt(reader, writer, "Write/update an inactive systemd user unit?", "n")
-	if err != nil {
-		return err
+	installSystemd := "n"
+	if runtime.GOOS == "linux" {
+		installSystemd, err = uiPrompt(reader, writer, "Write/update an inactive systemd user unit?", "n")
+		if err != nil {
+			return err
+		}
 	}
 
 	setupArgs := []string{"--config", configPath, "--relay", relay, "--device", device, "--profile", profile}
@@ -722,8 +735,23 @@ func runAgentSetup(args []string) error {
 	binaryPath := fs.String("binary", "", "chat-with-cli binary path for the generated systemd unit; defaults to the currently running executable")
 	unitPath := fs.String("unit", "", "systemd user unit path")
 	force := fs.Bool("force", false, "replace an existing config/unit after symlink checks")
+	interactive := fs.Bool("interactive", false, "edit or resume workstation settings interactively without replacing the device identity")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *interactive {
+		if fs.NFlag() > 2 || (fs.NFlag() == 2 && !flagWasSet(fs, "config")) {
+			return errors.New("--interactive accepts only --config; choose other settings in the wizard")
+		}
+		tty, err := openLocalTTY()
+		if err != nil {
+			return errors.New("interactive setup requires a local terminal")
+		}
+		defer tty.Close()
+		return interactiveAgentSetupAt(bufio.NewReader(tty), tty, *configPath)
+	}
+	if *installSystemd && runtime.GOOS != "linux" {
+		return errors.New("--install-systemd is supported on Linux only")
 	}
 	applyKillSwitchDefault(stateDir, killSwitchPath)
 	if !protocol.ValidDeviceName(strings.TrimSpace(*device)) {
@@ -886,7 +914,7 @@ func runAgentSetup(args []string) error {
 		"agent.kill_switch_file":    strings.TrimSpace(*killSwitchPath),
 		"agent.credentials":         strings.TrimSpace(*credentials),
 	}
-	if err := writeConfigFile(*configPath, values, *force); err != nil {
+	if err := writeAgentConfigFile(*configPath, values, *force); err != nil {
 		return fmt.Errorf("write agent config: %w", err)
 	}
 	base := strings.TrimRight(*relayURL, "/")
@@ -955,7 +983,7 @@ RestartSec=5
 [Install]
 WantedBy=default.target
 `, systemdQuote(*binaryPath), systemdQuote(*configPath), serviceHardening)
-		if err := writeTextFile(*unitPath, unit, 0o600, *force); err != nil {
+		if err := writeAgentUnitFile(*unitPath, unit, *force); err != nil {
 			return fmt.Errorf("write systemd user unit: %w", err)
 		}
 		fmt.Printf("  2. Review the generated systemd user unit:\n     %s\n", *unitPath)
@@ -1496,6 +1524,9 @@ func runStatus(args []string) error {
 }
 
 func systemdUserState(unit string) (bool, bool) {
+	if runtime.GOOS != "linux" {
+		return false, false
+	}
 	active := exec.Command("systemctl", "--user", "is-active", "--quiet", unit).Run() == nil
 	enabled := exec.Command("systemctl", "--user", "is-enabled", "--quiet", unit).Run() == nil
 	return active, enabled
@@ -1701,11 +1732,11 @@ func localDoctorChecks(values config.Values) []doctorCheck {
 		checks = append(checks, doctorCheck{Name: "Desktop portal", Skip: true, Detail: ": computer input is disabled"})
 	}
 	unitPath := filepath.Join(userConfigDir(), "systemd", "user", "chat-with-cli-agent.service")
-	if info, err := os.Stat(unitPath); err == nil && info.Mode().IsRegular() {
+	if info, err := os.Stat(unitPath); runtime.GOOS == "linux" && err == nil && info.Mode().IsRegular() {
 		active, enabled := systemdUserState("chat-with-cli-agent.service")
 		checks = append(checks, doctorCheck{Name: "systemd user unit", OK: true, Detail: fmt.Sprintf(": installed (active=%v enabled=%v)", active, enabled)})
 	} else {
-		checks = append(checks, doctorCheck{Name: "systemd user unit", Skip: true, Detail: ": not installed; setup can write one without enabling it"})
+		checks = append(checks, doctorCheck{Name: "systemd user unit", Skip: true, Detail: ": not installed or unsupported on this platform"})
 	}
 	checks = append(checks, doctorCheck{Name: "version compatibility", Skip: true, Detail: ": remote Agent/MCP versions are checked after a live connection"})
 	return checks
@@ -1926,6 +1957,35 @@ func redactDiagnosticError(err error) string {
 	// Network/client errors frequently include the complete request URL. Do
 	// not echo that string: diagnostic requests may carry OAuth query values.
 	return "network request failed"
+}
+
+// A second identical setup is a no-op, including after interrupted OAuth or
+// after config creation succeeded but optional service creation failed.
+func writeAgentConfigFile(path string, values map[string]any, force bool) error {
+	if !force {
+		existing, err := config.Load(path)
+		if err == nil {
+			if existing.MatchesGenerated(values) {
+				return nil
+			}
+			return errors.New("workstation settings differ; run chat-with-cli agent setup --interactive to review and edit existing configuration")
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return writeConfigFile(path, values, force)
+}
+
+func writeAgentUnitFile(path, content string, force bool) error {
+	if !force {
+		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+			if current, err := os.ReadFile(path); err == nil && string(current) == content {
+				return nil
+			}
+		}
+	}
+	return writeTextFile(path, content, 0o600, force)
 }
 
 func writeConfigFile(path string, values map[string]any, force bool) error {

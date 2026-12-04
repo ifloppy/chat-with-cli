@@ -1067,17 +1067,22 @@ func runConnect(args []string) error {
 			fmt.Fprintf(os.Stderr, "Local device identity for %s is missing. Generated replacement identity %s; browser OAuth will authorize this workstation again.\n", displayDeviceID(oldID), newID)
 		}
 	}
+	connectArgs := args
+	hasMode := false
 	for _, arg := range args {
 		if arg == "--approval-mode" || strings.HasPrefix(arg, "--approval-mode=") {
-			return runAgentCommand("connect", args)
+			hasMode = true
+			break
 		}
 	}
-	mode, err := chooseConnectApprovalMode()
-	if err != nil {
-		return err
+	if !hasMode {
+		mode, err := chooseConnectApprovalMode()
+		if err != nil {
+			return err
+		}
+		connectArgs = append([]string{"--approval-mode=" + mode}, args...)
 	}
-	connectArgs := append([]string{"--approval-mode=" + mode}, args...)
-	err = runAgentCommand("connect", connectArgs)
+	err := runAgentCommand("connect", connectArgs)
 	if !oauthclient.IsHTTPStatus(err, http.StatusGone) && !agent.IsChallengeHTTPStatus(err, http.StatusGone) {
 		return err
 	}
@@ -1472,6 +1477,11 @@ func runAgentCommand(command string, args []string) error {
 			log.Printf("WARNING: immutable device %s has no local Ed25519 identity; this is legacy bearer-only compatibility and should be migrated with `agent setup`", *deviceID)
 		}
 		manager := &oauthclient.Manager{RelayURL: *relayURL, Device: *device, DeviceID: *deviceID, DeviceIdentity: deviceIdentity, CredentialsPath: *credentials, ManualCallback: manualOAuthCallbackPrompt, ForceManual: *manualOAuth}
+		if command == "connect" {
+			if _, err := manager.Token(ctx); err != nil {
+				return fmt.Errorf("initial OAuth authorization: %w", err)
+			}
+		}
 		client.TokenProvider = manager.Token
 		client.TokenRejected = func(context.Context) error {
 			_, err := manager.Forget()
@@ -1501,6 +1511,7 @@ func runLogin(args []string) error {
 	credentials := fs.String("credentials", oauthclient.DefaultCredentialsPath(), "OAuth credential store")
 	configPath := fs.String("config", oauthclient.DefaultConfigPath(), "agent TOML configuration file")
 	identityPath := fs.String("identity", "", "Ed25519 device identity path")
+	ensure := fs.Bool("ensure", false, "reuse or refresh the existing device session, authorizing interactively only when needed")
 	manualOAuth := fs.Bool("manual-oauth", false, "use headless OAuth and paste the final callback URL instead of opening a local browser")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -1599,7 +1610,11 @@ func runLogin(args []string) error {
 	}
 	ctx, cancel := signalContext()
 	defer cancel()
-	if _, err := manager.Login(ctx); err != nil {
+	authorize := manager.Login
+	if *ensure {
+		authorize = manager.Token
+	}
+	if _, err := authorize(ctx); err != nil {
 		if oauthclient.IsHTTPStatus(err, http.StatusGone) && !flagWasSet(fs, "device-id") && !flagWasSet(fs, "identity") {
 			fmt.Fprintln(os.Stderr, "The Relay reports that this device identity was permanently revoked. Rotating the local device identity and restarting browser OAuth...")
 			oldID, newID, rotateErr := rotateConfiguredAgentIdentity(*configPath)
@@ -1611,7 +1626,7 @@ func runLogin(args []string) error {
 		}
 		return err
 	}
-	fmt.Printf("Authorized %s via browser OAuth.\nAgent resource: %s\nCredentials saved to %s\n", *device, resource, *credentials)
+	fmt.Printf("OAuth session ready for %s.\nAgent resource: %s\nCredentials saved to %s\n", *device, resource, *credentials)
 	return nil
 }
 
