@@ -92,6 +92,8 @@ $staged = Join-Path $temp $assetName
 $backup = $null
 $replaced = $false
 $stopped = $false
+$taskRegistered = $false
+$oldTaskXml = $null
 $success = $false
 try {
     if (-not $Binary) {
@@ -136,6 +138,7 @@ try {
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
     $oldTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     if ($oldTask) {
+        $oldTaskXml = Export-ScheduledTask -TaskName $taskName
         if ($oldTask.Actions.Count -ne 1 -or $oldTask.Actions[0].Execute.Trim('"') -ne $exe) {
             throw 'An existing task with this name has a different executable. Refusing to replace it.'
         }
@@ -152,6 +155,10 @@ try {
             if ($state -eq 'Running') { throw 'Existing task did not stop.' }
         }
     }
+    # A foreground Agent is not owned by the installer. Never attempt to
+    # overwrite its executable or kill the process that invoked this script.
+    $running = @(Get-Process -Name 'chat-with-cli' -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq $exe })
+    if ($running.Count -gt 0) { throw 'A foreground Agent is still using the installed binary. Stop it from an independent local session before upgrading.' }
     if (Test-Path -LiteralPath $exe -PathType Leaf) {
         if ((Get-FileHash -LiteralPath $exe).Hash -ne (Get-FileHash -LiteralPath $staged).Hash) {
             # Stage on the same volume; atomic replacement leaves a rollback copy.
@@ -212,23 +219,37 @@ try {
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user.Name
     $principal = New-ScheduledTaskPrincipal -UserId $user.Name -LogonType Interactive -RunLevel Limited
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RestartCount 10 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-    Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'CWC Agent in the signed-in user session' -Force | Out-Null
-    $success = $true
+    if (-not $oldTask -or $PSBoundParameters.ContainsKey('ApprovalMode')) {
+        Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'CWC Agent in the signed-in user session' -Force | Out-Null
+        $taskRegistered = $true
+    }
     Start-ScheduledTask -TaskName $taskName
     Start-Sleep -Seconds 3
     $status = (Get-ScheduledTask -TaskName $taskName).State
     Write-Host "Scheduled task: $taskName ($status)"
     if ($status -ne 'Running') { throw 'Agent did not remain running. Inspect the task history or run the foreground installer mode.' }
+    $success = $true
     Write-Host 'Installation complete. Check the device online status in CWC; task running does not prove Relay connectivity.'
     Write-Host "Stop: Stop-ScheduledTask -TaskName '$taskName'"
     Write-Host "Start: Start-ScheduledTask -TaskName '$taskName'"
 } finally {
     if (-not $success) {
-        if ($replaced -and $backup -and (Test-Path -LiteralPath $backup)) {
-            Copy-Item -LiteralPath $backup -Destination $exe -Force
-        }
-        if ($stopped) { Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue }
+        try {
+            if ($taskRegistered -or $stopped) {
+                Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+                $deadline = (Get-Date).AddSeconds(15)
+                while ((Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue).State -eq 'Running' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
+            }
+            if ($replaced -and $backup -and (Test-Path -LiteralPath $backup)) {
+                Copy-Item -LiteralPath $backup -Destination $exe -Force
+            }
+            if ($taskRegistered) {
+                if ($oldTaskXml) { Register-ScheduledTask -TaskName $taskName -Xml $oldTaskXml -Force | Out-Null }
+                else { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false }
+            }
+            if ($stopped) { Start-ScheduledTask -TaskName $taskName }
+        } catch { Write-Warning "Automatic rollback failed: $_. Backup: $backup" }
     }
-    if ($success -and $backup) { Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue }
+    if ($backup -and (Test-Path -LiteralPath $backup)) { Write-Host "Previous binary retained: $backup" }
     Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
 }
