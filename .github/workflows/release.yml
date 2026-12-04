@@ -41,6 +41,9 @@ jobs:
           (cd build/windows-package && sha256sum chat-with-cli-windows-amd64.exe > SHA256SUMS && python3 -m zipfile -c ../../dist/chat-with-cli-windows-amd64.zip *)
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
       - name: Install Android NDK (Termux arm64)
         run: sdkmanager --install 'ndk;28.1.13356709'
       - name: Build Android Termux binary
