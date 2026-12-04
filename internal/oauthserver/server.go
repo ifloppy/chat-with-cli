@@ -2031,6 +2031,10 @@ func (s *Server) renderAuthorizationWithCSRFRequest(w http.ResponseWriter, r *ht
 	if origin := callbackOrigin(redirectURI); origin != "" {
 		callback = origin
 	}
+	// Chromium enforces form-action across redirects from consent POSTs.
+	// Permit only the already registered callback origin on this document;
+	// all other Relay pages keep the default same-origin form policy.
+	allowOAuthFormRedirect(w, client, redirectURI)
 	_ = executeSecurityTemplate(w, r, authorizationTemplate, map[string]any{
 		"RequestID": requestID, "Client": name, "ClientID": client.ID, "Callback": callback, "Resource": resource, "Scope": scope,
 		"CSRFToken": csrfToken, "LoggedIn": loggedIn, "Username": user.Username, "PublicInstance": publicInstance,

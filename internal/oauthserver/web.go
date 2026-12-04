@@ -4,8 +4,11 @@ import (
 	"context"
 	"crypto/subtle"
 	"html/template"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -31,6 +34,38 @@ func SecurityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; style-src 'self' 'nonce-"+nonce+"'; style-src-attr 'unsafe-inline'; script-src 'self' https://pagead2.googlesyndication.com; connect-src 'self' https://pagead2.googlesyndication.com https://googleads.g.doubleclick.net; frame-src https://googleads.g.doubleclick.net; img-src 'self' data: https://pagead2.googlesyndication.com https://googleads.g.doubleclick.net; font-src 'self'")
 		next.ServeHTTP(w, r)
 	})
+}
+
+// Only literal HTTP(S) origins may enter a CSP source list. In particular,
+// do not let an OAuth client register a wildcard or inject CSP delimiters.
+func allowOAuthFormRedirect(w http.ResponseWriter, client Client, redirectURI string) {
+	if !exactRedirect(client, redirectURI) || !validRedirectURI(redirectURI) {
+		return
+	}
+	u, err := url.Parse(redirectURI)
+	if err != nil {
+		return
+	}
+	host := u.Hostname()
+	if net.ParseIP(host) == nil {
+		for _, c := range host {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-') {
+				return
+			}
+		}
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return
+		}
+	}
+	origin := strings.ToLower(u.Scheme) + "://" + u.Host
+	policy := w.Header().Get("Content-Security-Policy")
+	const directive = "form-action 'self';"
+	if strings.Contains(policy, directive) {
+		w.Header().Set("Content-Security-Policy", strings.Replace(policy, directive, "form-action 'self' "+origin+";", 1))
+	}
 }
 
 type landingPageData struct {

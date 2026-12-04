@@ -5,5 +5,5 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-windows.ps
 set "EXITCODE=%ERRORLEVEL%"
 echo.
 if not "%EXITCODE%"=="0" echo Installation failed with exit code %EXITCODE%.
-pause
+if not "%EXITCODE%"=="0" pause
 exit /b %EXITCODE%

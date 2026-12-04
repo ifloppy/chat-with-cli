@@ -193,3 +193,39 @@ func TestUIAssetURLsAreContentAddressed(t *testing.T) {
 		t.Fatal("Material Web dependency is not content-addressed")
 	}
 }
+
+func TestOAuthConsentCSPAllowsOnlyRequestedRegisteredCallback(t *testing.T) {
+	s, err := New(Config{PublicURL: "http://127.0.0.1:19302", StateDir: t.TempDir(), Mode: ModePrivate, Password: "oauth-ui-password-12345"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, tc := range []struct{ redirect, registered, want string }{
+		{"http://127.0.0.1:49200/callback", "http://127.0.0.1:49200/callback", "http://127.0.0.1:49200"},
+		{"https://chatgpt.com/callback?test=1", "https://chatgpt.com/callback?test=1", "https://chatgpt.com"},
+		{"https://evil.example/callback", "https://client.example/callback", ""},
+		{"https://*.example/callback", "https://*.example/callback", ""},
+		{"https://evil.example;script-src/callback", "https://evil.example;script-src/callback", ""},
+	} {
+		t.Run(tc.redirect, func(t *testing.T) {
+			rr := httptest.NewRecorder()
+			handler := SecurityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				s.renderAuthorizationWithCSRFRequest(w, r, "request", Client{ID: "client", RedirectURIs: []string{tc.registered, "https://other.example/callback"}}, s.absolute("/mcp"), "mcp offline_access", tc.redirect, "csrf", User{}, false)
+			}))
+			handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, s.absolute("/oauth/authorize"), nil))
+			policy := rr.Header().Get("Content-Security-Policy")
+			expected := "form-action 'self'"
+			if tc.want != "" {
+				expected += " " + tc.want
+			}
+			if !strings.Contains(policy, expected+";") || strings.Contains(policy, "other.example") || !strings.Contains(policy, "frame-ancestors 'none'") {
+				t.Fatalf("unexpected consent policy: %s", policy)
+			}
+		})
+	}
+	rr := httptest.NewRecorder()
+	SecurityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, s.absolute("/"), nil))
+	if !strings.Contains(rr.Header().Get("Content-Security-Policy"), "form-action 'self';") {
+		t.Fatal("ordinary pages lost the same-origin form policy")
+	}
+}
