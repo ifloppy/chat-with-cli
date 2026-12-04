@@ -9,7 +9,7 @@ and OAuth-enabled Relay. It provides bounded filesystem access, durable PTY
 tasks, checkpoints, privacy-preserving audit metadata, and optional Linux
 Computer Use controls.
 
-> Status: early alpha (`v0.1.0-alpha.9`). Linux is the primary host; Termux Android arm64 installation is experimental.
+> Status: early alpha (`v0.1.0-alpha.10`). Linux is the primary host; Termux Android arm64 installation is experimental.
 > Review [SECURITY.md](SECURITY.md) before exposing a Relay publicly.
 
 Run `chat-with-cli` (or `chat-with-cli ui`) in a terminal for the
@@ -216,3 +216,7 @@ Portal persistence defaults to the Agent process lifetime. See
 GPLv3. See [LICENSE](LICENSE). Version/build conventions are documented in
 [docs/release.md](docs/release.md); local commits are encouraged while the
 project remains unreleased.
+
+### Windows workstation
+
+Download the Windows AMD64 package, extract it, then double-click `install-windows.cmd`. See [Windows Agent installation](docs/windows-agent.md) for PowerShell options and unattended startup.
