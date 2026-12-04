@@ -394,7 +394,12 @@ func (s *Server) ResolveOwnedMCPDevice(userID, selector string) (string, bool) {
 		if ownedAndEnabled(direct) {
 			return direct, true
 		}
-		return "", false
+		// A plain device name can also be the display name of a UUID-backed
+		// workstation. Only fall back when it is not an explicit UUID route
+		// or an existing legacy route (including routes owned by other users).
+		if strings.HasPrefix(direct, "id/") || s.devices[direct] != "" {
+			return "", false
+		}
 	}
 
 	match := ""
