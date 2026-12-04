@@ -1,0 +1,65 @@
+# Windows workstation Agent (initial support)
+
+The Windows AMD64 console executable uses pipe-backed tasks and Windows Job
+Objects rather than Unix PTYs. It can run non-interactive CLIs and downstream
+stdio/HTTP MCP tools in the signed-in user's session. Full ConPTY and native
+Windows GUI/computer-use are not part of this initial backend. Windows task
+stop signals all translate to termination. Native smoke tests are included in CI;
+cross-compilation alone does not verify real hardware or browser login behavior.
+
+## One-click installation
+
+Unzip the Windows AMD64 release package and double-click
+`install-windows.cmd`. Review the device, Relay and permission summary, then
+complete the one-time browser OAuth approval. The installer copies the binary
+into the current user's local application directory, preserves existing
+configuration and identity, and registers/starts a per-user logon task.
+
+PowerShell alternatives (from the extracted directory):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 -Relay https://YOUR-RELAY -Device studio-windows -Workspace D:\Research
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 -ApprovalMode allow-all
+```
+
+The latter grants all supported operations to authenticated remote callers as
+the signed-in user and should be used only for explicitly trusted devices.
+The default is the configured read-write profile for new devices.
+Use `-Foreground` for interactive approvals, `-NoStart` for installation
+without registering/starting a task, `-ManualOAuth` for manual callback entry,
+and `-LoginAgain` to renew OAuth. Existing config is not overwritten.
+When an executable is not bundled, the script downloads a release containing
+Windows assets and verifies it against its SHA256SUMS. Use `-Binary` for a
+trusted local build, or `-Version` for a specific published tag.
+
+The scheduled task starts at user logon, restarts on failure, and does not
+require SYSTEM privileges. It does not enable automatic Windows sign-in or
+power on a shut-down machine. Check the device's online status after setup.
+
+## Manual installation and developer build
+
+Build from Linux:
+```sh
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o chat-with-cli.exe ./cmd/chat-with-cli
+```
+
+On Windows, place the executable in a stable directory and use PowerShell:
+```powershell
+.\chat-with-cli.exe agent setup --relay https://YOUR-RELAY --device studio-windows --root "$env:USERPROFILE" --profile read-write --exec-sandbox=none
+.\chat-with-cli.exe connect --approval-mode=ask
+```
+Authenticate in the browser and verify the correct device. Configure the browser
+MCP from the same Windows user. For unattended use, after reviewing the
+permissions, stop the foreground process and run:
+```powershell
+.\scripts\install-windows-agent-task.ps1 -Executable .\chat-with-cli.exe -ApprovalMode configured -WhatIf
+.\scripts\install-windows-agent-task.ps1 -Executable .\chat-with-cli.exe -ApprovalMode configured
+Start-ScheduledTask -TaskName 'Chat-With-CLI Agent'
+```
+The task runs at user logon and restarts on failures. It does not enable
+auto-logon, run as SYSTEM, or turn on a powered-off machine. For the studio,
+keep the existing Sunlogin remote desktop as a separate recovery path.
+Use a dedicated standard Windows account and browser profile for client data.
+Protect Relay credentials, restrict the browser MCP to localhost, and avoid
+exposing arbitrary tools to untrusted clients.

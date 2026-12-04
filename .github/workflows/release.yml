@@ -31,6 +31,14 @@ jobs:
             cp "build/$arch/chat-with-cli" "dist/chat-with-cli-linux-$arch"
             tar -C "build/$arch" -czf "dist/chat-with-cli_${GITHUB_REF_NAME}_linux_${arch}.tar.gz" chat-with-cli
           done
+      - name: Build Windows AMD64 binary
+        run: CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o dist/chat-with-cli-windows-amd64.exe ./cmd/chat-with-cli
+      - name: Package Windows one-click installer
+        run: |
+          cp install-windows.ps1 install-windows.cmd dist/
+          mkdir -p build/windows-package
+          cp dist/chat-with-cli-windows-amd64.exe install-windows.ps1 install-windows.cmd build/windows-package/
+          (cd build/windows-package && sha256sum chat-with-cli-windows-amd64.exe > SHA256SUMS && python3 -m zipfile -c ../../dist/chat-with-cli-windows-amd64.zip *)
       - name: Install Android NDK (Termux arm64)
         run: sdkmanager --install 'ndk;28.1.13356709'
       - name: Build Android Termux binary
@@ -41,7 +49,7 @@ jobs:
           CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$CC" \
             go build -trimpath -ldflags='-s -w' -o dist/chat-with-cli-android-arm64 ./cmd/chat-with-cli
       - name: Generate release checksums
-        run: (cd dist && sha256sum chat-with-cli-linux-* chat-with-cli-android-arm64 chat-with-cli_*.tar.gz > SHA256SUMS)
+        run: (cd dist && sha256sum chat-with-cli-linux-* chat-with-cli-windows-amd64.exe chat-with-cli-windows-amd64.zip install-windows.ps1 install-windows.cmd chat-with-cli-android-arm64 chat-with-cli_*.tar.gz > SHA256SUMS)
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -54,6 +62,10 @@ jobs:
             dist/chat-with-cli-linux-amd64 \
             dist/chat-with-cli-linux-arm64 \
             dist/chat-with-cli-android-arm64 \
+            dist/chat-with-cli-windows-amd64.exe \
+            dist/chat-with-cli-windows-amd64.zip \
+            dist/install-windows.ps1 \
+            dist/install-windows.cmd \
             dist/chat-with-cli_*.tar.gz \
             dist/SHA256SUMS \
             --verify-tag \

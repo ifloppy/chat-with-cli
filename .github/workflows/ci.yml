@@ -36,3 +36,24 @@ jobs:
           python3 scripts/compat_matrix.py "$RUNNER_TEMP/cwc-old" "$RUNNER_TEMP/cwc-new"
       - name: Build
         run: go build -trimpath ./cmd/chat-with-cli
+
+  windows-smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Build
+        run: go build -o chat-with-cli.exe ./cmd/chat-with-cli
+      - name: Validate PowerShell installer syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'install-windows.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { $errors | Format-List; exit 1 }
+      - name: Windows native smoke tests
+        run: go test -run '^TestWindows' ./internal/engine ./internal/securefile
