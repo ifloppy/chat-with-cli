@@ -34,6 +34,8 @@ When an executable is not bundled, the script downloads a release containing
 Windows assets and verifies it against its SHA256SUMS. Use `-Binary` for a
 trusted local build, or `-Version` for a specific published tag.
 
+For upgrades, launch the installer independently of the running Agent (for example locally or from a separately registered interactive scheduled task), not as an Agent child task. Stop a foreground Agent explicitly before replacing it. Existing scheduled task arguments are preserved unless an approval mode is explicitly supplied; the previous executable is retained for rollback. A running task alone does not establish Relay connectivity.
+
 The TUI background start uses Windows Task Scheduler, not systemd; it reuses an existing matching task or registers an on-demand task. The installer-created scheduled task starts at user logon, restarts on failure, and does not
 require SYSTEM privileges. It does not enable automatic Windows sign-in or
 power on a shut-down machine. Check the device's online status after setup.

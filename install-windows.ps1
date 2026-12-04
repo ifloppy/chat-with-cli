@@ -136,6 +136,15 @@ try {
     & $staged version
     if ($LASTEXITCODE -ne 0) { throw 'Downloaded executable failed its version check.' }
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+    # Refuse self-replacement before stopping a scheduled task. Windows jobs
+    # can terminate the installer when its parent Agent exits.
+    $ancestor = $PID
+    for ($i = 0; $ancestor -gt 0 -and $i -lt 64; $i++) {
+        $process = Get-CimInstance Win32_Process -Filter "ProcessId=$ancestor" -ErrorAction SilentlyContinue
+        if (-not $process) { break }
+        if ($process.ExecutablePath -ieq $exe) { throw 'Run this installer independently of the Agent being upgraded (for example via Task Scheduler).' }
+        $ancestor = $process.ParentProcessId
+    }
     $oldTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     if ($oldTask) {
         $oldTaskXml = Export-ScheduledTask -TaskName $taskName
