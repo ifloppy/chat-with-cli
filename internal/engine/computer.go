@@ -20,12 +20,15 @@ import (
 const maxScreenshotBytes = 20 * 1024 * 1024
 
 func (e *Engine) ComputerInfo() ComputerInfoOutput {
+	if platform := e.nativeComputerInfo(); platform != nil {
+		return *platform
+	}
 	if e.android != nil {
 		backend := "android-" + e.android.mode
 		return ComputerInfoOutput{
 			SessionType: "android", ScreenAllowed: e.cfg.AllowScreen, AccessibilityAllowed: e.cfg.AllowAccessibility,
 			ControlAllowed: e.cfg.AllowComputerControl, ScreenshotBackend: backend, InputBackend: backend,
-			AccessibilityBackend: "uiautomator",
+			AccessibilityBackend: "uiautomator", ScreenAvailable: true, InputAvailable: true, AccessibilityAvailable: true,
 		}
 	}
 	backend := detectScreenshotBackend()
@@ -48,10 +51,12 @@ func (e *Engine) ComputerInfo() ComputerInfoOutput {
 		portalActive = e.portal != nil && !e.portal.isClosed()
 		e.portalMu.Unlock()
 	}
+	input := detectInputBackend()
 	return ComputerInfoOutput{
+		ScreenAvailable: backend != "", InputAvailable: input != "", AccessibilityAvailable: accessibility != "",
 		ScreenAllowed: e.cfg.AllowScreen, AccessibilityAllowed: e.cfg.AllowAccessibility, ControlAllowed: e.cfg.AllowComputerControl,
 		SessionType: sessionType(), Desktop: desktopEnvValue("XDG_CURRENT_DESKTOP"),
-		ScreenshotBackend: backend, InputBackend: detectInputBackend(), AccessibilityBackend: accessibility,
+		ScreenshotBackend: backend, InputBackend: input, AccessibilityBackend: accessibility,
 		ComputerPersistMode: e.cfg.ComputerPersistMode, PortalSessionActive: portalActive,
 	}
 }
@@ -106,6 +111,12 @@ func (e *Engine) Screenshot(ctx context.Context, in ComputerScreenshotInput) (Co
 	}
 	if e.android != nil {
 		return e.android.screenshot(ctx, in)
+	}
+	if shot, handled, err := e.nativeScreenshot(ctx, in); handled {
+		if err != nil {
+			return ComputerScreenshotOutput{}, err
+		}
+		return e.rememberScreenshot(shot), nil
 	}
 	if shot, ok := e.tryKWinScreenshot(ctx, in); ok {
 		return e.rememberScreenshot(shot), nil
@@ -232,6 +243,9 @@ func mouseButton(button string) (string, error) {
 }
 
 func (e *Engine) ComputerMove(ctx context.Context, in ComputerMoveInput) error {
+	if handled, err := e.nativeComputerMove(ctx, in); handled {
+		return err
+	}
 	if e.android != nil {
 		return e.androidMove(ctx, in)
 	}
@@ -253,6 +267,9 @@ func (e *Engine) ComputerMove(ctx context.Context, in ComputerMoveInput) error {
 }
 
 func (e *Engine) ComputerClick(ctx context.Context, in ComputerClickInput) error {
+	if handled, err := e.nativeComputerClick(ctx, in); handled {
+		return err
+	}
 	if e.android != nil {
 		return e.androidClick(ctx, in)
 	}
@@ -290,6 +307,9 @@ func (e *Engine) ComputerClick(ctx context.Context, in ComputerClickInput) error
 }
 
 func (e *Engine) ComputerScroll(ctx context.Context, in ComputerScrollInput) error {
+	if handled, err := e.nativeComputerScroll(ctx, in); handled {
+		return err
+	}
 	if e.android != nil {
 		return e.androidScroll(ctx, in)
 	}
@@ -334,6 +354,9 @@ func xdotoolScroll(ctx context.Context, dx, dy int) error {
 }
 
 func (e *Engine) ComputerType(ctx context.Context, in ComputerTypeInput) error {
+	if handled, err := e.nativeComputerType(ctx, in); handled {
+		return err
+	}
 	if e.android != nil {
 		return e.androidType(ctx, in)
 	}
@@ -364,6 +387,9 @@ func (e *Engine) ComputerType(ctx context.Context, in ComputerTypeInput) error {
 }
 
 func (e *Engine) ComputerKey(ctx context.Context, in ComputerKeyInput) error {
+	if handled, err := e.nativeComputerKey(ctx, in); handled {
+		return err
+	}
 	if e.android != nil {
 		return e.androidKey(ctx, in)
 	}

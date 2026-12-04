@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -73,6 +74,9 @@ func decodeUIRef(value string) (atspiRef, error) {
 }
 
 func connectATSPI() (*dbus.Conn, error) {
+	if runtime.GOOS == "windows" {
+		return nil, errors.New("native Windows UI Automation backend is not implemented; use computer_observe with a screenshot")
+	}
 	session, err := connectDesktopSessionBus()
 	if err != nil {
 		return nil, fmt.Errorf("connect session bus: %w", err)

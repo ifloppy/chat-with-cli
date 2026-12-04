@@ -391,9 +391,9 @@ func New(caller Caller) *mcp.Server {
 	addTool[struct{}, engine.SystemInfoOutput](server, caller, "system_info",
 		"Show the connected machine, allowed filesystem roots, and whether shell execution is enabled.")
 	addTool[struct{}, engine.ComputerInfoOutput](server, caller, "computer_info",
-		"Show screen/control permission state and detected screenshot/input backends.")
+		"Show computer permissions separately from detected screenshot, input and accessibility availability. Check before using platform-specific tools.")
 	addImageTool[engine.ComputerScreenshotInput](server, caller, "computer_screenshot",
-		"Capture the current screen as MCP image content. Android can crop or resize and reports coordinate frame metadata.")
+		"Capture the current screen as MCP image content. Windows uses the virtual desktop; Android can crop or resize and reports coordinate frame metadata.")
 	addImageTool[engine.FileReadImageInput](server, caller, "fs_read_image",
 		"Read a bounded PNG or JPEG in an allowed filesystem root as MCP image content.")
 	addTool[engine.AndroidTouchInput, engine.Ack](server, caller, "computer_touch",
@@ -404,7 +404,7 @@ func New(caller Caller) *mcp.Server {
 		"Android only. Run up to eight input steps in order, stopping at the first error. Earlier steps can take effect.")
 	addObserveTool(server, caller)
 	addTool[engine.ComputerUITreeInput, engine.ComputerUIQueryOutput](server, caller, "computer_ui_tree",
-		"Inspect a bounded AT-SPI accessibility tree. Requires --allow-accessibility. Prefer this structured view over screenshots when applications expose accessibility metadata.")
+		"Inspect a bounded accessibility tree on supported platforms. Windows semantic UI Automation is not yet supported; use screenshot observation. Requires --allow-accessibility.")
 	addTool[engine.ComputerUIFindInput, engine.ComputerUIQueryOutput](server, caller, "computer_ui_find",
 		"Find accessible UI elements by application, name/description/role text, and optional exact role. Requires --allow-accessibility. Returns opaque refs, bounds, and semantic actions.")
 	addTool[engine.ComputerUIWaitInput, engine.ComputerUIQueryOutput](server, caller, "computer_ui_wait",
@@ -419,19 +419,19 @@ func New(caller Caller) *mcp.Server {
 		"Read bounded UTF-8 contents from one uniquely selected visible AT-SPI Text control without screenshots or OCR. Requires --allow-accessibility.")
 	addTool[engine.ComputerUISetTextInput, engine.ComputerUISetTextOutput](server, caller, "computer_ui_set_text",
 		"Atomically find one visible enabled AT-SPI EditableText control and replace its UTF-8 contents without pointer or keyboard injection. Requires --allow-computer-use.")
-	addTool[engine.ComputerMoveInput, engine.Ack](server, caller, "computer_move", "Move the pointer to absolute screen coordinates.")
+	addTool[engine.ComputerMoveInput, engine.Ack](server, caller, "computer_move", "Move the pointer to screen coordinates (Windows: pixels relative to the virtual desktop screenshot top-left).")
 	addTool[engine.ComputerClickInput, engine.Ack](server, caller, "computer_click", "Click the current pointer position with left, middle, right, back, or forward button.")
 	addTool[engine.ComputerScrollInput, engine.Ack](server, caller, "computer_scroll", "Scroll horizontally and/or vertically at the current pointer position.")
 	addTool[engine.ComputerTypeInput, engine.Ack](server, caller, "computer_type", "Type text into the currently focused application.")
 	addTool[engine.ComputerKeyInput, engine.Ack](server, caller, "computer_key", "Send a key chord such as ctrl+shift+p or Return to the focused application.")
 	addTool[engine.StartTaskInput, engine.TaskInfo](server, caller, "task_start",
-		"Start an interactive PTY-backed task. Returns immediately with a task_id; the task continues independently of the MCP request.")
+		"Start a shell task (PTY on Unix, pipes on Windows). Returns immediately with a task_id; the task continues independently of the MCP request.")
 	addTool[engine.ReadTaskInput, engine.ReadTaskOutput](server, caller, "task_read",
 		"Read only new task output by byte offset. Reuse next_offset to keep long build/test/agent logs out of context.")
 	addTool[engine.WaitTaskInput, engine.ReadTaskOutput](server, caller, "task_wait",
 		"Long-poll until a task produces new output, finishes, or the bounded timeout expires. Prefer this over rapid task_read polling.")
 	addTool[engine.SendTaskInput, engine.Ack](server, caller, "task_send",
-		"Send text or control bytes to an active PTY task, such as an interactive CLI or REPL.")
+		"Send text or control bytes to an active shell task; Windows uses pipes, not a full terminal.")
 	addTool[engine.StopTaskInput, engine.Ack](server, caller, "task_stop",
 		"Signal an active task and its process group. Defaults to TERM; supports INT, HUP, and KILL.")
 	addTool[struct{}, engine.TaskListOutput](server, caller, "task_list",

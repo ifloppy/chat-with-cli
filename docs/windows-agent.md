@@ -2,8 +2,9 @@
 
 The Windows AMD64 console executable uses pipe-backed tasks and Windows Job
 Objects rather than Unix PTYs. It can run non-interactive CLIs and downstream
-stdio/HTTP MCP tools in the signed-in user's session. Full ConPTY and native
-Windows GUI/computer-use are not part of this initial backend. Windows task
+stdio/HTTP MCP tools in the signed-in user's session. Full ConPTY and semantic Windows UI Automation are not yet implemented. Native
+Windows screen capture and pointer/keyboard control use Win32 APIs without external
+programs. See the computer-use section below. Windows task
 stop signals all translate to termination. Native smoke tests are included in CI;
 cross-compilation alone does not verify real hardware or browser login behavior.
 
@@ -63,6 +64,26 @@ keep the existing Sunlogin remote desktop as a separate recovery path.
 Use a dedicated standard Windows account and browser profile for client data.
 Protect Relay credentials, restrict the browser MCP to localhost, and avoid
 exposing arbitrary tools to untrusted clients.
+
+## Native computer use
+
+The Agent must run in the signed-in user's **unlocked interactive desktop**.
+With the respective screen/control permissions enabled, `computer_screenshot`
+captures the virtual desktop using GDI; `computer_move`, `computer_click`,
+`computer_scroll`, `computer_key` and `computer_type` use Win32 input APIs.
+The image includes all monitors; coordinates are physical pixels relative to
+the virtual screenshot's top-left corner, including monitors to the left of the
+primary display. PNG and JPEG are supported. Android-specific crop/resize and
+frame IDs are not supported here. Unicode typing does not modify the clipboard.
+Windows integrity-level restrictions (UIPI), secure desktops, lock screens and
+noninteractive services are not bypassed.
+
+`computer_info` separates permissions (`*_allowed`) from detected
+backends (`*_available` and backend names), and returns a desktop error
+when unavailable. Semantic UI tools return an explicit unsupported-platform
+error, not a Linux D-Bus error; `computer_observe` can still return a screenshot
+with `ui_error` when semantic inspection is unavailable. Use a configured browser
+MCP for semantic browser operations until UI Automation support lands.
 
 ## Hosted Windows onboarding
 

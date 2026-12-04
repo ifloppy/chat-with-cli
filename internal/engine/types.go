@@ -236,16 +236,20 @@ type FilePatchOutput struct {
 }
 
 type ComputerInfoOutput struct {
-	ScreenAllowed        bool   `json:"screen_allowed"`
-	AccessibilityAllowed bool   `json:"accessibility_allowed"`
-	ControlAllowed       bool   `json:"control_allowed"`
-	SessionType          string `json:"session_type,omitempty"`
-	Desktop              string `json:"desktop,omitempty"`
-	ScreenshotBackend    string `json:"screenshot_backend,omitempty"`
-	InputBackend         string `json:"input_backend,omitempty"`
-	AccessibilityBackend string `json:"accessibility_backend,omitempty"`
-	ComputerPersistMode  string `json:"computer_persist_mode,omitempty"`
-	PortalSessionActive  bool   `json:"portal_session_active,omitempty"`
+	ScreenAllowed          bool   `json:"screen_allowed"`
+	ScreenAvailable        bool   `json:"screen_available"`
+	InputAvailable         bool   `json:"input_available"`
+	AccessibilityAvailable bool   `json:"accessibility_available"`
+	DesktopError           string `json:"desktop_error,omitempty"`
+	AccessibilityAllowed   bool   `json:"accessibility_allowed"`
+	ControlAllowed         bool   `json:"control_allowed"`
+	SessionType            string `json:"session_type,omitempty"`
+	Desktop                string `json:"desktop,omitempty"`
+	ScreenshotBackend      string `json:"screenshot_backend,omitempty"`
+	InputBackend           string `json:"input_backend,omitempty"`
+	AccessibilityBackend   string `json:"accessibility_backend,omitempty"`
+	ComputerPersistMode    string `json:"computer_persist_mode,omitempty"`
+	PortalSessionActive    bool   `json:"portal_session_active,omitempty"`
 }
 
 type FileReadImageInput struct {

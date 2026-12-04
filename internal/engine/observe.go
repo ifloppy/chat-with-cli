@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 )
 
@@ -65,9 +66,13 @@ func (e *Engine) ComputerObserve(ctx context.Context, in ComputerObserveInput) (
 			MaxNodes: in.MaxNodes, MaxResults: maxResults,
 		})
 		if err != nil {
-			return ComputerObserveOutput{}, err
+			if runtime.GOOS != "windows" || !e.cfg.AllowScreen || mode == "never" {
+				return ComputerObserveOutput{}, err
+			}
+			out.UIError = err.Error()
+		} else {
+			out.UI = ui
 		}
-		out.UI = ui
 	}
 	if !e.cfg.AllowScreen {
 		if mode == "always" {
