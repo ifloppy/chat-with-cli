@@ -215,6 +215,9 @@ func (b *Broker) Call(ctx context.Context, device, method string, raw json.RawMe
 	for {
 		select {
 		case response := <-ch:
+			if !authzctx.Allowed(rpcCtx) {
+				return nil, errors.New("caller authorization revoked")
+			}
 			if response.Error != "" {
 				return nil, errors.New(response.Error)
 			}

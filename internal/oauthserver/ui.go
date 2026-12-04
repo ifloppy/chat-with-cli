@@ -681,6 +681,10 @@ const appJS = `
   const localeKey = "cwc-locale";
   const translations = {
     "zh-CN": {
+      "OAuth grants access to this account, and each tool call selects an owned or explicitly shared device.": "OAuth 授权当前账号，每次工具调用选择自有或已明确共享的设备。",
+      "Device owner": "设备所有者", "Authorized user": "已授权用户", "Shared with": "共享给", "Pending invitations": "待接受邀请", "Owner and shared users": "所有者及共享用户",
+      "Device sharing": "设备共享", "Share device": "共享设备", "Recipient username": "受邀用户账号", "Recipient": "受邀用户", "Access duration (hours, 0 = never expires)": "授权时长（小时，0 为永久）", "The recipient receives all device capabilities permitted by its Agent. Only share with people you trust.": "受邀用户将获得该 Agent 已开放的所有设备操作权限。仅向可信用户共享。", "Send invitation": "发送邀请", "Device invitations and shared access": "设备邀请与共享权限", "Invitations expire after seven days if not accepted. The access duration starts when the recipient accepts.": "邀请七天内未接受即失效；授权时长从对方接受邀请时开始计算。", "Access duration": "授权时长", "Awaiting acceptance": "等待接受", "Accepted": "已接受", "Unavailable": "暂不可用", "Never expires": "永不过期", "hours": "小时", "Accept invitation": "接受邀请", "Decline": "拒绝", "Leave shared device": "退出共享", "Revoke sharing": "撤销共享", "No device invitations or shares.": "暂无设备邀请或共享。",
+
       "Overview": "总览", "Registration policy": "注册策略", "Choose how new accounts may be created.": "选择新账户的创建方式。", "Closed (admin only)": "完全关闭（仅管理员建号）", "Invite only": "仅邀请码", "Apply registration policy": "应用注册策略", "Closed blocks self-registration including existing invites. Administrators can still create users.": "完全关闭后，已有邀请码也不能用于自助注册；管理员仍可创建账户。", "Open registration is disabled by configuration.": "配置文件禁止开放注册。", "Manage users": "管理用户", "closed": "已关闭", "invite": "邀请制", "open": "开放注册", "Search": "搜索", "Search...": "搜索...", "Status": "状态", "All": "全部", "Sort by": "排序", "Newest first": "最新注册优先", "Last login": "最后登录", "Rows per page": "每页条数", "Apply filters": "应用筛选", "Clear": "清除", "Showing": "显示", "Previous": "上一页", "Next": "下一页", "Page": "页", "View all devices": "查看全部设备", "No matching users.": "没有符合条件的用户。", "Tokens": "令牌", "Security events": "安全事件",
 
       "Home": "首页", "Docs": "文档", "Documentation": "文档", "GitHub": "GitHub",

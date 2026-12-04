@@ -29,6 +29,8 @@ type AccountDevice struct {
 	Online   bool   `json:"online"`
 	Enabled  bool   `json:"enabled"`
 	Gateway  bool   `json:"mcp_gateway,omitempty"`
+	Shared   bool   `json:"shared,omitempty"`
+	Owner    string `json:"owner,omitempty"`
 }
 
 type AccountDeviceListOutput struct {
@@ -112,7 +114,7 @@ func addAccountDevicesTool(server *mcp.Server, caller AccountCaller) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "devices_list",
 		Title:       "List account devices",
-		Description: "List only the devices currently owned by this authenticated account and return the selector required by every device tool on this endpoint.",
+		Description: "List devices owned by or explicitly shared with this authenticated account, and return the selector required by every device tool on this endpoint.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: boolPtr(false), IdempotentHint: true, OpenWorldHint: boolPtr(false)},
 	}, handler)
 }

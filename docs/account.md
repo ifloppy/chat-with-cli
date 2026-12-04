@@ -3,8 +3,8 @@
 `/account` is the tenant-scoped control plane for both public and private OAuth
 instances. It is intentionally separate from the operator-only `/admin` page.
 
-A signed-in user can see only devices owned by that account, the account's
-browser sessions, and the account's OAuth token families. Users can rename or
+A signed-in user can see devices owned by that account, explicit device
+shares involving that account, its browser sessions, and its own OAuth token families. Users can rename or
 disable their devices, permanently retire a device identity, revoke one of
 their own OAuth grants, sign out other browser sessions, and change their
 password. Re-enabling a disabled device requires the current account password
@@ -23,3 +23,30 @@ On public instances the page displays the operator trust warning. Tenant
 isolation does not protect a user from the Relay operator, who controls the
 server software and can modify it to observe or alter MCP traffic. Self-host a
 private Relay when this trust is unacceptable.
+
+## Device sharing
+
+On a public Relay, open **My devices** in `/account`, expand **Share device**
+for a device you own, enter the recipient's existing CWC username, choose
+the duration in hours (0 means no expiration), and confirm your own password.
+The recipient must sign into their own CWC account and explicitly accept the
+invitation in **Device invitations and shared access**. Pending invitations
+expire after seven days; the access duration begins only on acceptance.
+
+An accepted invitation permits the recipient to control that device using
+their own OAuth-authorized account MCP endpoint (`/mcp`) or device-pinned
+MCP endpoint. It never grants Agent identity, account ownership, permission
+to rename/retire the device or re-share it through the account UI. The
+recipient receives the device's existing Agent capabilities, including
+unrestricted shell access if enabled. Only invite trusted people: unrestricted
+workstation access can expose local files, credentials, or sessions.
+
+The owner may revoke sharing at any time, the recipient may leave, and an
+administrator can revoke a grant. New calls are denied immediately after
+revocation/expiration. Already executed operations cannot be undone, and
+previously started background processes may keep running. Disabling a device
+blocks shared access while it is disabled; retiring the device or disabling
+either account removes its shares. Private mode removes all cross-account
+shares. Agent-side traffic remains charged to the device owner when usage
+metering is enabled; the recipient's MCP HTTP traffic is charged to the
+recipient.

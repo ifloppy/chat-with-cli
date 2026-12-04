@@ -30,6 +30,8 @@ type adminDeviceView struct {
 	ID           string
 	Name         string
 	Owner        string
+	SharedUsers  []string
+	PendingUsers []string
 	Disabled     bool
 	Online       bool
 	ConnectedAt  time.Time
@@ -93,7 +95,10 @@ type adminActivationCodeView struct {
 }
 
 type adminPageData struct {
+	Shares             []accountShareView
 	ReturnURL          string
+	OwnerFilter        string
+	UserFilter         string
 	Section            string
 	Query              string
 	Filter             string
@@ -168,6 +173,7 @@ var adminTemplate = template.Must(template.New("admin").Funcs(template.FuncMap{"
 <a href="/admin"{{if eq .Section "overview"}} aria-current="page"{{end}} data-i18n="Overview">Overview</a>
 <a href="/admin?section=users"{{if eq .Section "users"}} aria-current="page"{{end}}><span data-i18n="Users">Users</span> <small>{{.Users}}</small></a>
 <a href="/admin?section=devices"{{if eq .Section "devices"}} aria-current="page"{{end}}><span data-i18n="Devices">Devices</span> <small>{{.RegisteredDevices}}</small></a>
+<a href="/admin?section=shares"{{if eq .Section "shares"}} aria-current="page"{{end}} data-i18n="Device sharing">Device sharing</a>
 <a href="/admin?section=codes"{{if eq .Section "codes"}} aria-current="page"{{end}} data-i18n="Activation codes">Activation codes</a>
 <a href="/admin?section=quotas"{{if eq .Section "quotas"}} aria-current="page"{{end}} data-i18n="Account quotas">Account quotas</a>
 {{if eq .Mode "public"}}<a href="/admin?section=invites"{{if eq .Section "invites"}} aria-current="page"{{end}} data-i18n="Invites">Invites</a>{{end}}
@@ -180,6 +186,8 @@ var adminTemplate = template.Must(template.New("admin").Funcs(template.FuncMap{"
 <input type="hidden" name="section" value="{{.Section}}">
 <label><span data-i18n="Search">Search</span><input name="q" value="{{.Query}}" maxlength="128" placeholder="Search..." data-i18n-placeholder="Search..."></label>
 {{if or (eq .Section "users") (eq .Section "devices")}}<label><span data-i18n="Status">Status</span><select name="filter"><option value="" data-i18n="All">All</option><option value="active"{{if eq .Filter "active"}} selected{{end}} data-i18n="active">active</option><option value="disabled"{{if eq .Filter "disabled"}} selected{{end}} data-i18n="disabled">disabled</option>{{if eq .Section "users"}}<option value="admin"{{if eq .Filter "admin"}} selected{{end}} data-i18n="admin">admin</option>{{else}}<option value="online"{{if eq .Filter "online"}} selected{{end}} data-i18n="online">online</option><option value="offline"{{if eq .Filter "offline"}} selected{{end}} data-i18n="offline">offline</option>{{end}}</select></label>{{end}}
+{{if or (eq .Section "devices") (eq .Section "shares")}}<label><span data-i18n="Device owner">Device owner</span><input name="owner" value="{{.OwnerFilter}}" maxlength="64" placeholder="Username"></label><label><span>{{if eq .Section "shares"}}<span data-i18n="Recipient">Recipient</span>{{else}}<span data-i18n="Authorized user">Authorized user</span>{{end}}</span><input name="user" value="{{.UserFilter}}" maxlength="64" placeholder="Username"></label>{{end}}
+{{if eq .Section "shares"}}<label><span data-i18n="Status">Status</span><select name="filter"><option value="" data-i18n="All">All</option><option value="pending"{{if eq .Filter "pending"}} selected{{end}} data-i18n="Awaiting acceptance">Awaiting acceptance</option><option value="accepted"{{if eq .Filter "accepted"}} selected{{end}} data-i18n="Accepted">Accepted</option></select></label>{{end}}
 {{if eq .Section "users"}}<label><span data-i18n="Sort by">Sort by</span><select name="sort"><option value="name"{{if eq .Sort "name"}} selected{{end}} data-i18n="Username">Username</option><option value="newest"{{if eq .Sort "newest"}} selected{{end}} data-i18n="Newest first">Newest first</option><option value="last-login"{{if eq .Sort "last-login"}} selected{{end}} data-i18n="Last login">Last login</option></select></label>{{end}}
 <label><span data-i18n="Rows per page">Rows per page</span><select name="size"><option value="25"{{if eq .PageSize 25}} selected{{end}}>25</option><option value="50"{{if eq .PageSize 50}} selected{{end}}>50</option><option value="100"{{if eq .PageSize 100}} selected{{end}}>100</option></select></label>
 <button class="primary" type="submit" data-i18n="Apply filters">Apply filters</button><a href="/admin?section={{.Section}}" data-i18n="Clear">Clear</a>
@@ -202,13 +210,14 @@ var adminTemplate = template.Must(template.New("admin").Funcs(template.FuncMap{"
 {{if and (eq .Mode "public") (eq .Section "invites")}}<section class="surface table-card"><div class="section-heading table-intro"><div><span class="eyebrow" data-i18n="Invites">Invites</span><h2 data-i18n="Invite-only access">Invite-only access</h2></div><p data-i18n="Single-use invites allow registration while open self-registration is disabled. Invite plaintext is shown once; only a one-way hash is persisted.">Single-use invites allow registration while open self-registration is disabled. Invite plaintext is shown once; only a one-way hash is persisted.</p></div><div class="table-wrap"><form class="inline" method="post" action="/admin/invite"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="tonal" type="submit" {{if eq .RegistrationPolicy "closed"}}disabled{{end}} data-i18n="Create 24-hour invite">Create 24-hour invite</button></form><table><thead><tr><th data-i18n="Handle">Handle</th><th data-i18n="Expires">Expires</th><th data-i18n="Uses">Uses</th><th data-i18n="Created by">Created by</th><th data-i18n="Action">Action</th></tr></thead><tbody>{{range .Invites}}<tr><td><code>{{.Label}}</code></td><td>{{.Expires}}</td><td>{{.UsesRemaining}}</td><td>{{.CreatedBy}}</td><td><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="revoke-invite"><input type="hidden" name="target" value="{{.Handle}}"><button type="submit" data-i18n="Revoke">Revoke</button></form></td></tr>{{else}}<tr><td colspan="5" class="muted" data-i18n="No active invites.">No active invites.</td></tr>{{end}}</tbody></table></div></section>{{end}}
 
 
-{{if or (eq .Section "overview") (eq .Section "devices")}}<section class="surface table-card"><div class="section-heading table-intro"><div><span class="eyebrow" data-i18n="Devices">Devices</span><h2 data-i18n="Registered devices">Registered devices</h2></div><p data-i18n="Disable is reversible. Revoke permanently retires the device identity so the same private key can never claim this ID again; reconnecting requires a newly generated device identity.">Disable is reversible. Revoke permanently retires the device identity so the same private key can never claim this ID again; reconnecting requires a newly generated device identity.</p></div><div class="table-wrap"><table><thead><tr><th data-i18n="Display name">Display name</th><th data-i18n="Immutable ID / route">Immutable ID / route</th><th data-i18n="Owner">Owner</th><th data-i18n="Connection">Connection</th><th data-i18n="Capabilities">Capabilities</th><th data-i18n="Actions">Actions</th></tr></thead><tbody>{{range .Devices}}<tr><td><b>{{.Name}}</b></td><td><code>{{.ID}}</code><br><small>{{.Route}}</small><br>{{if .ProofBound}}<span class="status ok" data-i18n="PoP bound">PoP bound</span>{{else}}<span class="status bad" data-i18n="legacy unbound">legacy unbound</span>{{end}}</td><td>{{.Owner}}</td><td>{{if .Online}}<span class="status ok" data-i18n="online">online</span>{{else}}<span class="muted" data-i18n="offline">offline</span>{{end}}{{if .Disabled}}<br><span class="status bad" data-i18n="disabled">disabled</span>{{end}}{{if not .LastSeen.IsZero}}<br><small><span data-i18n="last seen">last seen</span> {{.LastSeen}}</small>{{end}}{{if .InFlight}}<br><small><span data-i18n="in flight">in flight</span> {{.InFlight}}</small>{{end}}</td><td>{{if .Online}}<small>{{if .Capabilities.FilesystemRead}}<span data-i18n="filesystem read">filesystem read</span><br>{{end}}{{if .Capabilities.FilesystemWrite}}<span data-i18n="filesystem write">filesystem write</span><br>{{end}}{{if .Capabilities.Exec}}<span data-i18n="exec">exec</span>{{if .Capabilities.ExecSandbox}} ({{.Capabilities.ExecSandbox}}){{end}}<br>{{end}}{{if .Capabilities.ScreenRead}}<span data-i18n="screen read">screen read</span><br>{{end}}{{if .Capabilities.AccessibilityRead}}<span data-i18n="accessibility read">accessibility read</span><br>{{end}}{{if .Capabilities.ComputerInput}}<span data-i18n="computer input">computer input</span>{{end}}</small>{{else}}<span class="muted" data-i18n="not reported">not reported</span>{{end}}</td><td class="table-actions"><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="rename-device"><input type="hidden" name="target" value="{{.Route}}"><input name="value" data-i18n-placeholder="new display name" placeholder="new display name" required><button type="submit" data-i18n="Rename">Rename</button></form><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="disable-device"><input type="hidden" name="target" value="{{.Route}}"><input type="hidden" name="value" value="{{if .Disabled}}off{{else}}on{{end}}"><button type="submit">{{if .Disabled}}<span data-i18n="Enable">Enable</span>{{else}}<span data-i18n="Disable">Disable</span>{{end}}</button></form><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="revoke-device"><input type="hidden" name="target" value="{{.Route}}"><input name="confirm" data-i18n-placeholder="REVOKE" placeholder="REVOKE" required><button class="danger" type="submit" data-i18n="Revoke permanently">Revoke permanently</button></form></td></tr>{{else}}<tr><td colspan="6" class="muted" data-i18n="No devices have been claimed.">No devices have been claimed.</td></tr>{{end}}</tbody></table></div></section>{{if eq .Section "overview"}}<p class="admin-preview"><a href="/admin?section=devices" data-i18n="View all devices">View all devices</a></p>{{end}}{{end}}
+{{if or (eq .Section "overview") (eq .Section "devices")}}<section class="surface table-card"><div class="section-heading table-intro"><div><span class="eyebrow" data-i18n="Devices">Devices</span><h2 data-i18n="Registered devices">Registered devices</h2></div><p data-i18n="Disable is reversible. Revoke permanently retires the device identity so the same private key can never claim this ID again; reconnecting requires a newly generated device identity.">Disable is reversible. Revoke permanently retires the device identity so the same private key can never claim this ID again; reconnecting requires a newly generated device identity.</p></div><div class="table-wrap"><table><thead><tr><th data-i18n="Display name">Display name</th><th data-i18n="Immutable ID / route">Immutable ID / route</th><th data-i18n="Owner and shared users">Owner and shared users</th><th data-i18n="Connection">Connection</th><th data-i18n="Capabilities">Capabilities</th><th data-i18n="Actions">Actions</th></tr></thead><tbody>{{range .Devices}}<tr><td><b>{{.Name}}</b></td><td><code>{{.ID}}</code><br><small>{{.Route}}</small><br>{{if .ProofBound}}<span class="status ok" data-i18n="PoP bound">PoP bound</span>{{else}}<span class="status bad" data-i18n="legacy unbound">legacy unbound</span>{{end}}</td><td><b>{{.Owner}}</b>{{if .SharedUsers}}<br><small data-i18n="Shared with">Shared with</small>{{range .SharedUsers}}<br><span>{{.}}</span>{{end}}{{end}}{{if .PendingUsers}}<br><small data-i18n="Pending invitations">Pending invitations</small>{{range .PendingUsers}}<br><span class="muted">{{.}}</span>{{end}}{{end}}</td><td>{{if .Online}}<span class="status ok" data-i18n="online">online</span>{{else}}<span class="muted" data-i18n="offline">offline</span>{{end}}{{if .Disabled}}<br><span class="status bad" data-i18n="disabled">disabled</span>{{end}}{{if not .LastSeen.IsZero}}<br><small><span data-i18n="last seen">last seen</span> {{.LastSeen}}</small>{{end}}{{if .InFlight}}<br><small><span data-i18n="in flight">in flight</span> {{.InFlight}}</small>{{end}}</td><td>{{if .Online}}<small>{{if .Capabilities.FilesystemRead}}<span data-i18n="filesystem read">filesystem read</span><br>{{end}}{{if .Capabilities.FilesystemWrite}}<span data-i18n="filesystem write">filesystem write</span><br>{{end}}{{if .Capabilities.Exec}}<span data-i18n="exec">exec</span>{{if .Capabilities.ExecSandbox}} ({{.Capabilities.ExecSandbox}}){{end}}<br>{{end}}{{if .Capabilities.ScreenRead}}<span data-i18n="screen read">screen read</span><br>{{end}}{{if .Capabilities.AccessibilityRead}}<span data-i18n="accessibility read">accessibility read</span><br>{{end}}{{if .Capabilities.ComputerInput}}<span data-i18n="computer input">computer input</span>{{end}}</small>{{else}}<span class="muted" data-i18n="not reported">not reported</span>{{end}}</td><td class="table-actions"><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="rename-device"><input type="hidden" name="target" value="{{.Route}}"><input name="value" data-i18n-placeholder="new display name" placeholder="new display name" required><button type="submit" data-i18n="Rename">Rename</button></form><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="disable-device"><input type="hidden" name="target" value="{{.Route}}"><input type="hidden" name="value" value="{{if .Disabled}}off{{else}}on{{end}}"><button type="submit">{{if .Disabled}}<span data-i18n="Enable">Enable</span>{{else}}<span data-i18n="Disable">Disable</span>{{end}}</button></form><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="revoke-device"><input type="hidden" name="target" value="{{.Route}}"><input name="confirm" data-i18n-placeholder="REVOKE" placeholder="REVOKE" required><button class="danger" type="submit" data-i18n="Revoke permanently">Revoke permanently</button></form></td></tr>{{else}}<tr><td colspan="6" class="muted" data-i18n="No devices have been claimed.">No devices have been claimed.</td></tr>{{end}}</tbody></table></div></section>{{if eq .Section "overview"}}<p class="admin-preview"><a href="/admin?section=devices" data-i18n="View all devices">View all devices</a></p>{{end}}{{end}}
 
 {{if eq .Section "users"}}<section class="surface table-card"><div class="section-heading table-intro"><div><span class="eyebrow" data-i18n="Users">Users</span><h2 data-i18n="User accounts">User accounts</h2></div><p data-i18n="Create and manage tenant accounts. Password rotation revokes existing credentials for that user.">Create and manage tenant accounts. Password rotation revokes existing credentials for that user.</p></div><div class="table-wrap"><details class="admin-create"><summary data-i18n="Create user">Create user</summary><form class="setting-form" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="create-user"><input name="target" autocomplete="username" data-i18n-placeholder="new username" placeholder="new username" minlength="3" maxlength="64" required><input name="value" type="password" autocomplete="new-password" data-i18n-placeholder="temporary password" placeholder="temporary password" minlength="12" maxlength="256" required><button class="tonal" type="submit" data-i18n="Create user">Create user</button></form></details><table><thead><tr><th data-i18n="Username">Username</th><th data-i18n="Role / state">Role / state</th><th data-i18n="Created / last login">Created / last login</th><th data-i18n="Actions">Actions</th></tr></thead><tbody>{{range .UserList}}<tr><td><b>{{.Username}}</b></td><td>{{if .Admin}}<span class="status" data-i18n="admin">admin</span>{{end}}{{if .Disabled}}<span class="status bad" data-i18n="disabled">disabled</span>{{else}}<span class="status ok" data-i18n="active">active</span>{{end}}<br>{{.Devices}} <span data-i18n="device(s)">device(s)</span></td><td>{{.CreatedAt}}<br>{{if not .LastLoginAt.IsZero}}{{.LastLoginAt}}{{else}}<span class="muted" data-i18n="never">never</span>{{end}}</td><td class="table-actions"><details><summary data-i18n="Actions">Actions</summary><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="disable-user"><input type="hidden" name="target" value="{{.ID}}"><input type="hidden" name="value" value="{{if .Disabled}}off{{else}}on{{end}}"><button type="submit">{{if .Disabled}}<span data-i18n="Enable">Enable</span>{{else}}<span data-i18n="Disable">Disable</span>{{end}}</button></form><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="logout-user"><input type="hidden" name="target" value="{{.ID}}"><button type="submit" data-i18n="Logout all">Logout all</button></form><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="rotate-password"><input type="hidden" name="target" value="{{.ID}}"><input name="value" type="password" data-i18n-placeholder="new password" placeholder="new password" minlength="12" required><button type="submit" data-i18n="Rotate password">Rotate password</button></form><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="delete-user"><input type="hidden" name="target" value="{{.ID}}"><input name="confirm" data-i18n-placeholder="DELETE" placeholder="DELETE" required><button class="danger" type="submit" data-i18n="Delete">Delete</button></form></details></td></tr>{{else}}<tr><td colspan="4" class="muted" data-i18n="No matching users.">No matching users.</td></tr>{{end}}</tbody></table></div></section>{{end}}
 
 {{if eq .Section "sessions"}}<details class="surface disclosure" open><summary><span data-i18n="Browser sessions">Browser sessions</span> · {{.Sessions}}</summary><p class="muted" data-i18n="Session handles are one-way identifiers; browser cookie values are never displayed.">Session handles are one-way identifiers; browser cookie values are never displayed.</p><div class="table-wrap"><table><thead><tr><th data-i18n="Handle">Handle</th><th data-i18n="User">User</th><th data-i18n="Created">Created</th><th data-i18n="Last seen">Last seen</th><th data-i18n="Expires">Expires</th><th data-i18n="Action">Action</th></tr></thead><tbody>{{range .SessionList}}<tr><td><code>{{.Label}}</code></td><td>{{.Username}}</td><td>{{.Created}}</td><td>{{.LastSeen}}</td><td>{{.Expires}}</td><td><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="logout-session"><input type="hidden" name="target" value="{{.Handle}}"><button type="submit" data-i18n="Log out">Log out</button></form></td></tr>{{else}}<tr><td colspan="6" class="muted" data-i18n="No active browser sessions.">No active browser sessions.</td></tr>{{end}}</tbody></table></div></details>{{end}}
 {{if eq .Section "clients"}}<details class="surface disclosure" open><summary><span data-i18n="OAuth clients and token metadata">OAuth clients and token metadata</span> · {{.OAuthClients}} <span data-i18n="clients">clients</span></summary><div class="table-wrap"><table><thead><tr><th data-i18n="Client">Client</th><th data-i18n="Name / redirects">Name / redirects</th><th data-i18n="Actions">Actions</th></tr></thead><tbody>{{range .Clients}}<tr><td><code>{{.ID}}</code><br><small>{{.IssuedAt}}</small></td><td>{{.Name}}<br><small>{{join .RedirectURIs ", "}}</small></td><td><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="revoke-client"><input type="hidden" name="target" value="{{.ID}}"><input name="confirm" data-i18n-placeholder="REVOKE" placeholder="REVOKE" required><button class="danger" type="submit" data-i18n="Revoke client">Revoke client</button></form></td></tr>{{else}}<tr><td colspan="3" class="muted" data-i18n="No approved clients.">No approved clients.</td></tr>{{end}}</tbody></table></div></details>{{end}}{{if eq .Section "tokens"}}<details class="surface disclosure" open><summary data-i18n="Tokens">Tokens</summary><div class="table-wrap"><p><b>{{.TokenCount}}</b> <span data-i18n="active token records (metadata only; bearer values are never displayed).">active token records (metadata only; bearer values are never displayed).</span></p><table><thead><tr><th data-i18n="Handle">Handle</th><th data-i18n="Kind">Kind</th><th data-i18n="User">User</th><th data-i18n="Resource">Resource</th><th data-i18n="Expires">Expires</th><th data-i18n="Action">Action</th></tr></thead><tbody>{{range .Tokens}}<tr><td><code>{{.Label}}</code></td><td>{{.Kind}}</td><td>{{.Username}}</td><td><code>{{.Resource}}</code></td><td>{{.Expires}}</td><td><form class="inline" method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="revoke-token"><input type="hidden" name="target" value="{{.Handle}}"><input name="confirm" data-i18n-placeholder="REVOKE" placeholder="REVOKE" required><button class="danger" type="submit" data-i18n="Revoke">Revoke</button></form></td></tr>{{else}}<tr><td colspan="6" class="muted" data-i18n="No active tokens.">No active tokens.</td></tr>{{end}}</tbody></table></div></details>{{end}}
 {{if eq .Section "events"}}<details class="surface disclosure" open><summary><span data-i18n="Recent security events">Recent security events</span> · {{len .Events}}</summary><div class="table-wrap"><table><thead><tr><th data-i18n="Time">Time</th><th data-i18n="Event">Event</th><th data-i18n="User / device">User / device</th><th data-i18n="Result">Result</th></tr></thead><tbody>{{range .Events}}<tr><td>{{.Time}}</td><td>{{.Event}}</td><td>{{.User}}{{if .Device}} / {{.Device}}{{end}}</td><td>{{if .Success}}<span class="status ok" data-i18n="success">success</span>{{else}}<span class="status bad" data-i18n="failure">failure</span>{{end}}</td></tr>{{else}}<tr><td colspan="4" class="muted" data-i18n="No events recorded.">No events recorded.</td></tr>{{end}}</tbody></table></div></details>{{end}}
+{{if eq .Section "shares"}}<section class="surface table-card"><div class="section-heading table-intro"><div><h2 data-i18n="Device invitations and shared access">Device invitations and shared access</h2></div></div><div class="table-wrap"><table><thead><tr><th data-i18n="Device">Device</th><th data-i18n="Owner">Owner</th><th data-i18n="Recipient">Recipient</th><th data-i18n="Status">Status</th><th data-i18n="Access duration">Access duration</th><th data-i18n="Actions">Actions</th></tr></thead><tbody>{{range .Shares}}<tr><td><b>{{.Device}}</b><br><small>{{.Route}}</small></td><td>{{.Owner}}</td><td>{{.Recipient}}</td><td>{{if .Pending}}<span class="status warn" data-i18n="Awaiting acceptance">Awaiting acceptance</span><br><small>{{.InviteExpires.UTC.Format "2006-01-02 15:04 UTC"}}</small>{{else}}<span class="status ok" data-i18n="Accepted">Accepted</span>{{if not .Enabled}}<br><span data-i18n="Unavailable">Unavailable</span>{{end}}{{end}}</td><td>{{if eq .DurationHours 0}}<span data-i18n="Never expires">Never expires</span>{{else}}{{.DurationHours}} <span data-i18n="hours">hours</span>{{if not .ExpiresAt.IsZero}}<br><small>{{.ExpiresAt.UTC.Format "2006-01-02 15:04 UTC"}}</small>{{end}}{{end}}</td><td><form method="post" action="/admin/action"><input type="hidden" name="return_to" value="{{$.ReturnURL}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="revoke-device-share"><input type="hidden" name="target" value="{{.ID}}"><button type="submit" class="danger" data-i18n="Revoke sharing">Revoke sharing</button></form></td></tr>{{else}}<tr><td colspan="6" data-i18n="No device invitations or shares.">No device invitations or shares.</td></tr>{{end}}</tbody></table></div></section>{{end}}
 {{if ne .Section "overview"}}<nav class="admin-pagination" aria-label="Pagination">{{if .Pager.Previous}}<a class="button outlined" href="{{.Pager.Previous}}" data-i18n="Previous">Previous</a>{{else}}<span class="muted" data-i18n="Previous">Previous</span>{{end}}<span><span data-i18n="Page">Page</span> {{.Pager.Page}} / {{.Pager.Pages}}</span>{{if .Pager.Next}}<a class="button outlined" href="{{.Pager.Next}}" data-i18n="Next">Next</a>{{else}}<span class="muted" data-i18n="Next">Next</span>{{end}}</nav>{{end}}
 </main><footer class="footer"><a href="/" data-i18n="Back to home">Back to home</a><span><span data-i18n="Admin changes are recorded as security events.">Admin changes are recorded as security events.</span></span></footer></div></body></html>`))
 
@@ -364,6 +373,7 @@ func (s *Server) renderAdmin(w http.ResponseWriter, r *http.Request, current Use
 
 type adminQuery struct {
 	Section, Search, Filter, Sort string
+	Owner, User                   string
 	Page, Size                    int
 }
 type adminPager struct {
@@ -374,19 +384,42 @@ type adminPager struct {
 func parseAdminQuery(values url.Values) adminQuery {
 	q := adminQuery{Section: values.Get("section"), Search: strings.TrimSpace(values.Get("q")), Filter: values.Get("filter"), Sort: values.Get("sort"), Page: 1, Size: 25}
 	switch q.Section {
-	case "users", "devices", "sessions", "clients", "tokens", "quotas", "invites", "codes", "events", "overview":
+	case "users", "devices", "shares", "sessions", "clients", "tokens", "quotas", "invites", "codes", "events", "overview":
 	default:
 		q.Section = "overview"
+	}
+	if q.Section == "devices" || q.Section == "shares" {
+		q.Owner = strings.TrimSpace(values.Get("owner"))
+		q.User = strings.TrimSpace(values.Get("user"))
+		if len(q.Owner) > 64 {
+			q.Owner = q.Owner[:64]
+		}
+		if len(q.User) > 64 {
+			q.User = q.User[:64]
+		}
 	}
 	if len(q.Search) > 128 {
 		q.Search = q.Search[:128]
 	}
 	switch q.Filter {
-	case "active", "disabled", "admin", "online", "offline":
+	case "active", "disabled", "admin", "online", "offline", "pending", "accepted":
 	default:
 		q.Filter = ""
 	}
-	if (q.Section == "users" && (q.Filter == "online" || q.Filter == "offline")) || (q.Section == "devices" && q.Filter == "admin") || (q.Section != "users" && q.Section != "devices") {
+	switch q.Section {
+	case "users":
+		if q.Filter != "active" && q.Filter != "disabled" && q.Filter != "admin" {
+			q.Filter = ""
+		}
+	case "devices":
+		if q.Filter != "active" && q.Filter != "disabled" && q.Filter != "online" && q.Filter != "offline" {
+			q.Filter = ""
+		}
+	case "shares":
+		if q.Filter != "pending" && q.Filter != "accepted" {
+			q.Filter = ""
+		}
+	default:
 		q.Filter = ""
 	}
 	if q.Section == "overview" {
@@ -429,6 +462,12 @@ func (q adminQuery) pageURL(page int) string {
 	if q.Sort != "" {
 		v.Set("sort", q.Sort)
 	}
+	if q.Owner != "" {
+		v.Set("owner", q.Owner)
+	}
+	if q.User != "" {
+		v.Set("user", q.User)
+	}
 	return "/admin?" + v.Encode()
 }
 func adminSlice[T any](items []T, q adminQuery) ([]T, adminPager) {
@@ -460,7 +499,7 @@ func (s *Server) adminData(current User, q adminQuery) adminPageData {
 	if uptime < 0 {
 		uptime = 0
 	}
-	data := adminPageData{Section: q.Section, Query: q.Search, Filter: q.Filter, Sort: q.Sort, PageSize: q.Size, Version: s.cfg.Version, Mode: s.cfg.Mode, ModeConfigured: s.cfg.ModeConfigured, RegistrationDisabled: s.cfg.RegistrationDisabled, PublicURL: strings.TrimRight(s.base.String(), "/"), PersistenceFault: s.persistenceFault, Uptime: uptime.Round(time.Second).String(), RegistrationEnabled: s.registrationEnabled, DCREnabled: s.dcrEnabled, MCPEnabled: s.mcpEnabled, AgentEnabled: s.agentEnabled, KillSwitch: s.killSwitch, LegacyUnboundAgents: s.cfg.AllowLegacyUnboundAgents, RetiredDevices: len(s.retiredDevices), Users: len(s.users), OAuthClients: len(s.clients), Sessions: len(s.sessions), RegisteredDevices: len(s.devices), TokenCount: len(s.access) + len(s.refresh), Username: current.Username, UsageMeteringEnabled: s.usageMeteringEnabled, UsageDefaultQuotaBytes: s.usageDefaultQuotaBytes, AdSenseClientID: s.cfg.AdSenseClientID, AdSenseSlot: s.cfg.AdSenseSlot}
+	data := adminPageData{Section: q.Section, Query: q.Search, Filter: q.Filter, Sort: q.Sort, OwnerFilter: q.Owner, UserFilter: q.User, PageSize: q.Size, Version: s.cfg.Version, Mode: s.cfg.Mode, ModeConfigured: s.cfg.ModeConfigured, RegistrationDisabled: s.cfg.RegistrationDisabled, PublicURL: strings.TrimRight(s.base.String(), "/"), PersistenceFault: s.persistenceFault, Uptime: uptime.Round(time.Second).String(), RegistrationEnabled: s.registrationEnabled, DCREnabled: s.dcrEnabled, MCPEnabled: s.mcpEnabled, AgentEnabled: s.agentEnabled, KillSwitch: s.killSwitch, LegacyUnboundAgents: s.cfg.AllowLegacyUnboundAgents, RetiredDevices: len(s.retiredDevices), Users: len(s.users), OAuthClients: len(s.clients), Sessions: len(s.sessions), RegisteredDevices: len(s.devices), TokenCount: len(s.access) + len(s.refresh), Username: current.Username, UsageMeteringEnabled: s.usageMeteringEnabled, UsageDefaultQuotaBytes: s.usageDefaultQuotaBytes, AdSenseClientID: s.cfg.AdSenseClientID, AdSenseSlot: s.cfg.AdSenseSlot}
 	data.RegistrationPolicy = "closed"
 	if s.cfg.Mode == ModePublic {
 		if s.registrationEnabled {
@@ -470,13 +509,59 @@ func (s *Server) adminData(current User, q adminQuery) adminPageData {
 		}
 	}
 	provider := s.statusProvider
+	matchesUser := func(filter, name string) bool {
+		return filter == "" || strings.Contains(strings.ToLower(name), strings.ToLower(filter))
+	}
 	if q.Section == "overview" || q.Section == "devices" {
+		shared := map[string][]string{}
+		pending := map[string][]string{}
+		for _, g := range s.deviceShares {
+			username := s.users[g.RecipientID].Username
+			if g.pending() {
+				pending[g.Route] = append(pending[g.Route], username)
+			} else {
+				shared[g.Route] = append(shared[g.Route], username)
+			}
+		}
 		for route, userID := range s.devices {
 			user := s.users[userID]
 			record := s.ensureDeviceRecordLocked(route, userID)
-			if q.matches(record.DisplayName, record.ID, route, user.Username) {
-				data.Devices = append(data.Devices, adminDeviceView{Route: route, ID: record.ID, Name: record.DisplayName, Owner: user.Username, Disabled: s.disabledDevices[route] || record.Disabled, ProofBound: record.DevicePublicKey != ""})
+			if !matchesUser(q.Owner, user.Username) {
+				continue
 			}
+			authorized := matchesUser(q.User, user.Username)
+			for _, name := range shared[route] {
+				if matchesUser(q.User, name) {
+					authorized = true
+				}
+			}
+			if !authorized {
+				continue
+			}
+			terms := append([]string{record.DisplayName, record.ID, route, user.Username}, shared[route]...)
+			if !q.matches(terms...) {
+				continue
+			}
+			sort.Strings(shared[route])
+			sort.Strings(pending[route])
+			data.Devices = append(data.Devices, adminDeviceView{Route: route, ID: record.ID, Name: record.DisplayName, Owner: user.Username, SharedUsers: shared[route], PendingUsers: pending[route], Disabled: s.disabledDevices[route] || record.Disabled, ProofBound: record.DevicePublicKey != ""})
+		}
+	}
+	if q.Section == "shares" {
+		for _, g := range s.deviceShares {
+			owner, recipient := s.users[g.OwnerID].Username, s.users[g.RecipientID].Username
+			name := s.deviceRecords[g.Route].DisplayName
+			if name == "" {
+				name = g.Route
+			}
+			if !matchesUser(q.Owner, owner) || !matchesUser(q.User, recipient) || !q.matches(name, g.Route, owner, recipient) || (q.Filter == "pending" && !g.pending()) || (q.Filter == "accepted" && g.pending()) {
+				continue
+			}
+			v := accountShareView{ID: g.ID, Route: g.Route, Device: name, Owner: owner, Recipient: recipient, Pending: g.pending(), DurationHours: g.DurationHours, InviteExpires: time.Unix(g.InviteExpires, 0), Enabled: s.resourceOwnedByUserLocked(g.RecipientID, s.absolute("/mcp/"+g.Route), "mcp")}
+			if g.ExpiresAt > 0 {
+				v.ExpiresAt = time.Unix(g.ExpiresAt, 0)
+			}
+			data.Shares = append(data.Shares, v)
 		}
 	}
 	if q.Section == "users" {
@@ -603,6 +688,18 @@ func (s *Server) adminData(current User, q adminQuery) adminPageData {
 		data.Devices, data.Pager = adminSlice(data.Devices, q)
 	}
 	switch q.Section {
+	case "shares":
+		sort.Slice(data.Shares, func(i, j int) bool {
+			a, b := data.Shares[i], data.Shares[j]
+			if a.Device != b.Device {
+				return a.Device < b.Device
+			}
+			if a.Recipient != b.Recipient {
+				return a.Recipient < b.Recipient
+			}
+			return a.ID < b.ID
+		})
+		data.Shares, data.Pager = adminSlice(data.Shares, q)
 	case "users":
 		sort.Slice(data.UserList, func(i, j int) bool {
 			a, b := data.UserList[i], data.UserList[j]
@@ -725,6 +822,8 @@ func (s *Server) handleAdminAction(w http.ResponseWriter, r *http.Request) {
 		section = "clients"
 	case "revoke-token":
 		section = "tokens"
+	case "revoke-device-share":
+		section = "shares"
 	case "revoke-invite":
 		section = "invites"
 	}
@@ -825,7 +924,7 @@ func parseToggle(value string) (bool, bool) {
 
 func persistenceRecoveryActionAllowed(action, value string) bool {
 	switch action {
-	case "rotate-password", "revoke-device", "delete-user", "logout-user", "logout-all", "logout-session", "revoke-client", "revoke-token", "revoke-invite":
+	case "rotate-password", "revoke-device", "delete-user", "logout-user", "logout-all", "logout-session", "revoke-client", "revoke-token", "revoke-invite", "revoke-device-share":
 		return true
 	case "disable-device", "disable-user":
 		disabled, valid := parseToggle(value)
@@ -1178,21 +1277,28 @@ func (s *Server) applyAdminAction(action, target, value string, current User, r 
 			return errUnknownToken
 		}
 		if record, exists := s.refresh[target]; exists {
-			s.resetAgentSessionForResourceLocked(record.Resource)
+			s.resetAgentSessionForResourceLocked(record.Resource, record.UserID)
 			s.revokeFamilyLocked(record.Family)
 			break
 		}
 		if record, exists := s.refreshUsed[target]; exists {
-			s.resetAgentSessionForResourceLocked(record.Resource)
+			s.resetAgentSessionForResourceLocked(record.Resource, record.UserID)
 			s.revokeFamilyLocked(record.Family)
 			break
 		}
 		if record, exists := s.access[target]; exists {
-			s.resetAgentSessionForResourceLocked(record.Resource)
+			s.resetAgentSessionForResourceLocked(record.Resource, record.UserID)
 			s.revokeFamilyLocked(record.Family)
 			break
 		}
 		return errUnknownToken
+	case "revoke-device-share":
+		key, g, ok := s.findShareLocked(target)
+		if !ok {
+			return errInvalidAdminAction
+		}
+		s.removeShareLocked(key, g)
+		target = g.Route + " / " + g.RecipientID
 	case "revoke-invite":
 		if !validOpaqueHandle(target) {
 			return errInvalidAdminAction
@@ -1283,12 +1389,12 @@ func (s *Server) liveAdminLocked(current User) bool {
 func (s *Server) revokeClientLocked(clientID string) {
 	for _, record := range s.access {
 		if record.ClientID == clientID {
-			s.resetAgentSessionForResourceLocked(record.Resource)
+			s.resetAgentSessionForResourceLocked(record.Resource, record.UserID)
 		}
 	}
 	for _, record := range s.refresh {
 		if record.ClientID == clientID {
-			s.resetAgentSessionForResourceLocked(record.Resource)
+			s.resetAgentSessionForResourceLocked(record.Resource, record.UserID)
 		}
 	}
 	delete(s.clients, clientID)

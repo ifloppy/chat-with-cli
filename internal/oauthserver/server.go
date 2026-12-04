@@ -159,6 +159,7 @@ type diskState struct {
 	RefreshUsed     map[string]tokenRecord   `json:"refresh_used,omitempty"`
 	Users           map[string]User          `json:"users"`
 	Devices         map[string]string        `json:"devices"`
+	DeviceShares    map[string]deviceShare   `json:"device_shares,omitempty"`
 	DisabledDevices map[string]bool          `json:"disabled_devices,omitempty"`
 	RetiredDevices  map[string]bool          `json:"retired_devices,omitempty"`
 	DeviceRecords   map[string]DeviceRecord  `json:"device_records,omitempty"`
@@ -243,6 +244,7 @@ type Server struct {
 	users                           map[string]User
 	usernames                       map[string]string
 	devices                         map[string]string
+	deviceShares                    map[string]deviceShare
 	disabledDevices                 map[string]bool
 	retiredDevices                  map[string]bool
 	deviceRecords                   map[string]DeviceRecord
@@ -311,11 +313,12 @@ type OwnedMCPDevice struct {
 	Name    string
 	Online  bool
 	Enabled bool
+	Shared  bool
+	Owner   string
 }
 
-// OwnedMCPDevices returns only workstations currently owned by userID. The
-// account-level MCP endpoint uses this to let the client choose a device
-// without granting authority over any route outside the account.
+// OwnedMCPDevices returns owned and explicitly shared workstations. Shares
+// are checked on every routed operation; Agent identity remains owner-only.
 func (s *Server) OwnedMCPDevices(userID string) []OwnedMCPDevice {
 	s.mu.Lock()
 	s.cleanupLocked(time.Now())
@@ -326,7 +329,7 @@ func (s *Server) OwnedMCPDevices(userID string) []OwnedMCPDevice {
 	}
 	devices := make([]OwnedMCPDevice, 0)
 	for route, ownerID := range s.devices {
-		if ownerID != userID {
+		if ownerID != userID && !s.hasAcceptedShareLocked(userID, route, time.Now()) {
 			continue
 		}
 		record := s.deviceRecords[route]
@@ -339,7 +342,7 @@ func (s *Server) OwnedMCPDevices(userID string) []OwnedMCPDevice {
 			id = strings.TrimPrefix(route, "id/")
 		}
 		devices = append(devices, OwnedMCPDevice{
-			Route: route, ID: id, Name: name,
+			Route: route, ID: id, Name: name, Shared: ownerID != userID, Owner: s.users[ownerID].Username,
 			Enabled: s.resourceOwnedByUserLocked(userID, s.absolute("/mcp/"+route), "mcp"),
 		})
 	}
@@ -385,7 +388,7 @@ func (s *Server) ResolveOwnedMCPDevice(userID, selector string) (string, bool) {
 		return "", false
 	}
 	ownedAndEnabled := func(route string) bool {
-		return s.devices[route] == userID && s.resourceOwnedByUserLocked(userID, s.absolute("/mcp/"+route), "mcp")
+		return s.resourceOwnedByUserLocked(userID, s.absolute("/mcp/"+route), "mcp")
 	}
 	if direct != "" {
 		if ownedAndEnabled(direct) {
@@ -395,8 +398,8 @@ func (s *Server) ResolveOwnedMCPDevice(userID, selector string) (string, bool) {
 	}
 
 	match := ""
-	for route, ownerID := range s.devices {
-		if ownerID != userID || !ownedAndEnabled(route) {
+	for route := range s.devices {
+		if !ownedAndEnabled(route) {
 			continue
 		}
 		name := s.deviceRecords[route].DisplayName
@@ -421,6 +424,7 @@ type mutableStateSnapshot struct {
 	users                      map[string]User
 	usernames                  map[string]string
 	devices                    map[string]string
+	deviceShares               map[string]deviceShare
 	disabledDevices            map[string]bool
 	retiredDevices             map[string]bool
 	deviceRecords              map[string]DeviceRecord
@@ -473,7 +477,7 @@ func (s *Server) snapshotMutableStateLocked() mutableStateSnapshot {
 	return mutableStateSnapshot{
 		clients: cloneClients(s.clients), access: cloneMap(s.access), refresh: cloneMap(s.refresh), refreshUsed: cloneMap(s.refreshUsed),
 		pending: cloneMap(s.pending), codes: cloneMap(s.codes), users: cloneMap(s.users), usernames: cloneMap(s.usernames),
-		devices: cloneMap(s.devices), disabledDevices: cloneMap(s.disabledDevices), retiredDevices: cloneMap(s.retiredDevices), deviceRecords: cloneMap(s.deviceRecords), sessions: cloneMap(s.sessions), ephemeralSessions: cloneMap(s.ephemeralSessions), invites: cloneMap(s.invites), usage: cloneMap(s.usage), activationCodes: cloneMap(s.activationCodes), redeemedRewards: cloneMap(s.redeemedRewards), usageDirty: s.usageDirty,
+		devices: cloneMap(s.devices), deviceShares: cloneMap(s.deviceShares), disabledDevices: cloneMap(s.disabledDevices), retiredDevices: cloneMap(s.retiredDevices), deviceRecords: cloneMap(s.deviceRecords), sessions: cloneMap(s.sessions), ephemeralSessions: cloneMap(s.ephemeralSessions), invites: cloneMap(s.invites), usage: cloneMap(s.usage), activationCodes: cloneMap(s.activationCodes), redeemedRewards: cloneMap(s.redeemedRewards), usageDirty: s.usageDirty,
 		registrationEnabled: s.registrationEnabled, inviteRegistrationDisabled: s.inviteRegistrationDisabled, dcrEnabled: s.dcrEnabled, mcpEnabled: s.mcpEnabled, agentEnabled: s.agentEnabled,
 		killSwitch: s.killSwitch, usageMeteringEnabled: s.usageMeteringEnabled, usageDefaultQuotaBytes: s.usageDefaultQuotaBytes, usageConfigured: s.usageConfigured, monetizationConfigured: s.monetizationConfigured, adsenseClientID: s.cfg.AdSenseClientID, adsenseSlot: s.cfg.AdSenseSlot, admobAppID: s.cfg.AdMobAppID, admobRewardUnitID: s.cfg.AdMobRewardUnitID, usageUnlockEnabled: s.cfg.UsageUnlockEnabled, usageUnlockEndpoint: s.cfg.UsageUnlockEndpoint, setupTokenHash: s.setupTokenHash, securityEvents: append([]SecurityEvent(nil), s.securityEvents...), mode: s.cfg.Mode,
 	}
@@ -483,6 +487,7 @@ func (s *Server) restoreMutableStateLocked(snapshot mutableStateSnapshot) {
 	s.clients, s.access, s.refresh, s.refreshUsed = snapshot.clients, snapshot.access, snapshot.refresh, snapshot.refreshUsed
 	s.pending, s.codes, s.users, s.usernames = snapshot.pending, snapshot.codes, snapshot.users, snapshot.usernames
 	s.devices, s.disabledDevices, s.retiredDevices, s.deviceRecords, s.sessions, s.ephemeralSessions, s.invites = snapshot.devices, snapshot.disabledDevices, snapshot.retiredDevices, snapshot.deviceRecords, snapshot.sessions, snapshot.ephemeralSessions, snapshot.invites
+	s.deviceShares = snapshot.deviceShares
 	s.usage, s.activationCodes, s.redeemedRewards, s.usageDirty = snapshot.usage, snapshot.activationCodes, snapshot.redeemedRewards, snapshot.usageDirty
 	s.inviteRegistrationDisabled = snapshot.inviteRegistrationDisabled
 	s.registrationEnabled, s.dcrEnabled, s.mcpEnabled, s.agentEnabled = snapshot.registrationEnabled, snapshot.dcrEnabled, snapshot.mcpEnabled, snapshot.agentEnabled
@@ -586,7 +591,7 @@ func New(cfg Config) (*Server, error) {
 		clients: make(map[string]Client), access: make(map[string]tokenRecord),
 		refresh: make(map[string]tokenRecord), refreshUsed: make(map[string]tokenRecord), pending: make(map[string]pendingAuth),
 		codes: make(map[string]authCode), users: make(map[string]User), usernames: make(map[string]string),
-		devices: make(map[string]string), disabledDevices: make(map[string]bool), retiredDevices: make(map[string]bool), deviceRecords: make(map[string]DeviceRecord), sessions: make(map[string]sessionRecord), ephemeralSessions: make(map[string]struct{}), invites: make(map[string]inviteRecord), usage: make(map[string]usageRecord), activationCodes: make(map[string]activationCodeRecord), redeemedRewards: make(map[string]int64), passwordSlots: make(chan struct{}, 4),
+		devices: make(map[string]string), deviceShares: make(map[string]deviceShare), disabledDevices: make(map[string]bool), retiredDevices: make(map[string]bool), deviceRecords: make(map[string]DeviceRecord), sessions: make(map[string]sessionRecord), ephemeralSessions: make(map[string]struct{}), invites: make(map[string]inviteRecord), usage: make(map[string]usageRecord), activationCodes: make(map[string]activationCodeRecord), redeemedRewards: make(map[string]int64), passwordSlots: make(chan struct{}, 4),
 		stateFile:           filepath.Join(cfg.StateDir, "oauth-state.json"),
 		usageFile:           filepath.Join(cfg.StateDir, "usage-state.json"),
 		usageGates:          make(map[string]*sync.Mutex),
@@ -875,6 +880,9 @@ func (s *Server) canonicalizeDiskState(state *diskState) error {
 		}
 		return nil
 	}
+	if err := validateDiskDeviceShares(state); err != nil {
+		return err
+	}
 	if err := canonicalizeTokens(state.Access); err != nil {
 		return err
 	}
@@ -933,6 +941,9 @@ func (s *Server) load() error {
 		}
 		if state.Devices != nil {
 			s.devices = state.Devices
+		}
+		if state.DeviceShares != nil {
+			s.deviceShares = state.DeviceShares
 		}
 		if state.DisabledDevices != nil {
 			s.disabledDevices = state.DisabledDevices
@@ -1051,10 +1062,11 @@ func (s *Server) saveRecoveryLocked() error {
 }
 
 func (s *Server) saveLockedUnlocked() error {
+	s.cleanupDeviceSharesLocked(time.Now())
 	registrationEnabled := s.registrationEnabled && s.cfg.Mode == ModePublic
 	state := diskState{
 		Clients: s.clients, Access: s.access, Refresh: s.refresh, RefreshUsed: s.refreshUsed,
-		Users: s.users, Devices: s.devices, DisabledDevices: s.disabledDevices, RetiredDevices: s.retiredDevices, DeviceRecords: s.deviceRecords, Sessions: s.sessions, Invites: s.invites,
+		Users: s.users, Devices: s.devices, DeviceShares: s.deviceShares, DisabledDevices: s.disabledDevices, RetiredDevices: s.retiredDevices, DeviceRecords: s.deviceRecords, Sessions: s.sessions, Invites: s.invites,
 		Settings:       &settingsState{Mode: s.cfg.Mode, RegistrationEnabled: registrationEnabled, InviteRegistrationDisabled: s.inviteRegistrationDisabled, DCREnabled: s.dcrEnabled, MCPEnabled: s.mcpEnabled, AgentEnabled: s.agentEnabled, KillSwitch: s.killSwitch, UsageConfigured: s.usageConfigured, UsageMeteringEnabled: s.usageMeteringEnabled, UsageDefaultQuotaBytes: s.usageDefaultQuotaBytes, MonetizationConfigured: s.monetizationConfigured, AdSenseClientID: s.cfg.AdSenseClientID, AdSenseSlot: s.cfg.AdSenseSlot, AdMobAppID: s.cfg.AdMobAppID, AdMobRewardUnitID: s.cfg.AdMobRewardUnitID, UsageUnlockEnabled: s.cfg.UsageUnlockEnabled, UsageUnlockEndpoint: s.cfg.UsageUnlockEndpoint},
 		SecurityEvents: append([]SecurityEvent(nil), s.securityEvents...),
 	}
@@ -1109,6 +1121,7 @@ func (s *Server) saveLockedUnlocked() error {
 }
 
 func (s *Server) cleanupLocked(now time.Time) {
+	s.cleanupDeviceSharesLocked(now)
 	unix := now.Unix()
 	for key, invite := range s.invites {
 		if invite.Expires <= unix || invite.UsesRemaining <= 0 {
@@ -1228,12 +1241,7 @@ func (s *Server) resourceOwnershipIntactLocked(userID, resource, requiredScope s
 	if s.disabledDevices[device] || s.retiredDevices[device] {
 		return false
 	}
-	if record, exists := s.deviceRecords[device]; exists {
-		if record.Disabled || (record.OwnerID != "" && record.OwnerID != userID) {
-			return false
-		}
-	}
-	return s.devices[device] == userID
+	return s.deviceAccessLocked(userID, device, requiredScope, time.Now())
 }
 
 func (s *Server) RegisterRoutes(mux *http.ServeMux) {
@@ -2280,8 +2288,8 @@ func (s *Server) authorizeResourceLocked(userID, clientID, resource string) erro
 		}
 		return nil
 	}
-	if owner != userID {
-		return errors.New("this device is not owned by the signed-in account; connect its Agent first")
+	if !s.deviceAccessLocked(userID, device, "mcp", time.Now()) {
+		return errors.New("this device is not owned by or shared with the signed-in account")
 	}
 	return nil
 }
@@ -2551,7 +2559,7 @@ func (s *Server) exchangeRefresh(w http.ResponseWriter, r *http.Request) {
 	record, ok := s.refresh[key]
 	if !ok || record.ClientID != clientID || (resource != "" && resource != record.Resource) {
 		if used, replay := s.refreshUsed[key]; replay && (clientID == "" || used.ClientID == clientID) {
-			s.resetAgentSessionForResourceLocked(used.Resource)
+			s.resetAgentSessionForResourceLocked(used.Resource, used.UserID)
 			s.revokeFamilyLocked(used.Family)
 			_ = s.saveLocked()
 		}
@@ -2624,13 +2632,13 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 	key := tokenKey(r.Form.Get("token"))
 	s.mu.Lock()
 	if record, ok := s.access[key]; ok {
-		s.resetAgentSessionForResourceLocked(record.Resource)
+		s.resetAgentSessionForResourceLocked(record.Resource, record.UserID)
 		s.revokeFamilyLocked(record.Family)
 	} else if record, ok := s.refresh[key]; ok {
-		s.resetAgentSessionForResourceLocked(record.Resource)
+		s.resetAgentSessionForResourceLocked(record.Resource, record.UserID)
 		s.revokeFamilyLocked(record.Family)
 	} else if record, ok := s.refreshUsed[key]; ok {
-		s.resetAgentSessionForResourceLocked(record.Resource)
+		s.resetAgentSessionForResourceLocked(record.Resource, record.UserID)
 		s.revokeFamilyLocked(record.Family)
 	}
 	delete(s.access, key)
@@ -2695,10 +2703,7 @@ func (s *Server) resourceOwnedByUserLocked(userID, resource, requiredScope strin
 	if requiredScope == "mcp" && device == "" {
 		return true
 	}
-	if record, exists := s.deviceRecords[device]; exists && (record.Disabled || (record.OwnerID != "" && record.OwnerID != userID)) {
-		return false
-	}
-	return s.devices[device] == userID
+	return s.deviceAccessLocked(userID, device, requiredScope, time.Now())
 }
 
 func (s *Server) verifyAccessKey(credentialHash, resource, requiredScope string) bool {
@@ -3205,9 +3210,9 @@ func (s *Server) SetAgentSessionResetter(resetter func(device string)) {
 	s.mu.Unlock()
 }
 
-func (s *Server) resetAgentSessionForResourceLocked(resource string) {
+func (s *Server) resetAgentSessionForResourceLocked(resource, userID string) {
 	_, device, _, ok := s.resourceParts(resource)
-	if ok && device != "" && s.agentSessionResetter != nil {
+	if ok && device != "" && s.devices[device] == userID && s.agentSessionResetter != nil {
 		s.agentSessionResetter(device)
 	}
 }

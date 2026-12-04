@@ -570,7 +570,7 @@ func (c relayAccountCaller) Devices(ctx context.Context) ([]mcpserver.AccountDev
 	devices := make([]mcpserver.AccountDevice, 0, len(owned))
 	for _, device := range owned {
 		devices = append(devices, mcpserver.AccountDevice{
-			Selector: device.Route, ID: device.ID, Name: device.Name, Online: device.Online, Enabled: device.Enabled, Gateway: c.Broker.DeviceSupportsGateway(device.Route),
+			Selector: device.Route, ID: device.ID, Name: device.Name, Online: device.Online, Enabled: device.Enabled, Shared: device.Shared, Owner: device.Owner, Gateway: c.Broker.DeviceSupportsGateway(device.Route),
 		})
 	}
 	return devices, nil
@@ -582,7 +582,7 @@ func (c relayAccountCaller) CallDevice(ctx context.Context, selector, method str
 	}
 	route, ok := c.OAuth.ResolveOwnedMCPDevice(c.UserID, selector)
 	if !ok {
-		return nil, errors.New("selected device is unavailable, disabled, ambiguous, or not owned by this account")
+		return nil, errors.New("selected device is unavailable, disabled, ambiguous, or not authorized for this account")
 	}
 	// Compose the account token checker with current device ownership. This
 	// remains fail-closed during long RPCs if a workstation is disabled,

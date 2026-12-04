@@ -65,3 +65,11 @@ administrator authentication; closing it does not. A private-to-public mode
 transition defaults to completely closed registration. Existing users and
 their devices are retained. The legacy disable-registration config override
 continues to prevent open registration.
+
+## Device access overview
+
+The Devices page lists all devices, their owners, accepted shared users and
+pending invitees. Combine owner, authorized-user, search and online/status
+filters; pagination preserves them. The Device sharing page lists and filters
+pending invitations and accepted grants by owner/recipient and supports
+administrative revocation without transferring device ownership.
