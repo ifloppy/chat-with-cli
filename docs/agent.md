@@ -184,3 +184,12 @@ hardening. It remains inactive and disabled. First complete OAuth, inspect the
 unit and paths, then decide whether to enable it manually. Do not run the Agent
 as root or with `sudo`; graphical session permissions usually belong to the
 logged-in user.
+
+## Execution boundary update
+
+New setups default to the OS account's normal execution permissions
+(`exec_sandbox = "none"`). `--approval-mode=allow-all` explicitly skips the
+legacy OS shell sandbox for that process; it does not change authentication,
+file tool path checks or OS administrator rights. Existing explicit Landlock
+and protected configurations remain supported temporarily, and configured
+starts continue honoring them. The interactive connect prompt defaults to ask.

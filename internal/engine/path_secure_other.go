@@ -213,13 +213,7 @@ func (e *Engine) verifyRegularPath(ctx context.Context, path, expected, label st
 }
 
 func syncDirectory(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	err = dir.Sync()
-	_ = dir.Close()
-	return err
+	return securefile.SyncDir(path)
 }
 
 func (e *Engine) secureDelete(ctx context.Context, path, expected string, allowEmptyDir bool) error {

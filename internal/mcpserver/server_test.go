@@ -208,8 +208,8 @@ func TestToolDescriptorsMeetChatGPTRequirements(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Tools) != 42 {
-		t.Fatalf("tool count=%d want=42", len(listed.Tools))
+	if len(listed.Tools) != 43 {
+		t.Fatalf("tool count=%d want=43", len(listed.Tools))
 	}
 	seen := map[string]bool{}
 	for _, tool := range listed.Tools {
@@ -245,8 +245,8 @@ func TestToolDescriptorsMeetChatGPTRequirements(t *testing.T) {
 
 func TestToolCatalogIsDeterministicAndComplete(t *testing.T) {
 	catalog := ToolCatalog()
-	if len(catalog) != 42 {
-		t.Fatalf("catalog count=%d want=42", len(catalog))
+	if len(catalog) != 43 {
+		t.Fatalf("catalog count=%d want=43", len(catalog))
 	}
 	for i, tool := range catalog {
 		if tool.Name == "" || tool.Title == "" {
@@ -288,8 +288,8 @@ func TestRawStreamableHTTPToolsListAdvertisesAllTools(t *testing.T) {
 		t.Fatalf("tools/list response has no result: %#v", response)
 	}
 	tools, ok := result["tools"].([]any)
-	if !ok || len(tools) != 42 {
-		t.Fatalf("raw tools/list advertised %#v tools, want 42", result["tools"])
+	if !ok || len(tools) != 43 {
+		t.Fatalf("raw tools/list advertised %#v tools, want 43", result["tools"])
 	}
 	for _, raw := range tools {
 		descriptor, ok := raw.(map[string]any)
@@ -351,8 +351,8 @@ func TestAccountEndpointAddsDeviceRoutingWithoutChangingCoreCatalog(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Tools) != 43 {
-		t.Fatalf("account tool count=%d want=43", len(listed.Tools))
+	if len(listed.Tools) != 44 {
+		t.Fatalf("account tool count=%d want=44", len(listed.Tools))
 	}
 	seenDevices := false
 	for _, tool := range listed.Tools {
@@ -381,7 +381,7 @@ func TestAccountEndpointAddsDeviceRoutingWithoutChangingCoreCatalog(t *testing.T
 	if !seenDevices {
 		t.Fatal("account endpoint did not advertise devices_list")
 	}
-	if len(ToolCatalog()) != 42 {
+	if len(ToolCatalog()) != 43 {
 		t.Fatalf("core tool catalog changed size: %d", len(ToolCatalog()))
 	}
 

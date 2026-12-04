@@ -73,7 +73,7 @@ Registry example:
 ```
 
 This initial implementation supports MCP **tools** over stdio and Streamable
-HTTP, with lazy client connection, schema discovery, and a 1 MiB result limit.
+HTTP, with lazy client connection, schema discovery, and a configurable result limit (default 8 MiB; maximum 16 MiB).
 Changes to enabled/exposed/configured servers are reloaded on the next Gateway
 tool call; existing sessions are closed when a server is changed or disabled.
 
@@ -110,3 +110,23 @@ go test -race ./internal/mcpgateway ./internal/mcpserver ./cmd/chat-with-cli
 go vet ./...
 go build ./cmd/chat-with-cli
 ```
+
+## Remote management and result sizing
+
+New Agents with unrestricted shell execution advertise `mcp_management_v1`.
+A compatible Relay exposes `mcp_server_manage` with actions add, update, remove,
+enable, disable, expose, hide and test. For add/update, provide the complete
+server config, including enabled/expose flags. The tool is separately classified
+for interactive approval. Remote management is not available under a read-only
+or legacy shell-sandbox profile. It does not grant administrator privileges.
+
+For example, to register an already installed executable:
+
+```json
+{"server":"browser","action":"add","config":{"transport":"stdio","command":"browser-mcp","args":[],"enabled":true,"expose":true}}
+```
+
+Add `"max_result_bytes": 8388608` at the top level of `mcp.json` to set the
+serialized downstream result limit; zero/missing uses the default. The registry
+file itself remains limited to 1 MiB. This limit protects the Relay and is not a
+claim about the ChatGPT client limit. Use pagination for large text results.

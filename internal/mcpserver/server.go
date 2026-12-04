@@ -161,6 +161,9 @@ func ToolCatalog() []ToolDescriptor {
 type LocalCaller struct{ Engine *engine.Engine }
 
 func (c LocalCaller) GatewayAvailable() bool { return c.Engine != nil && c.Engine.GatewayAvailable() }
+func (c LocalCaller) MCPManagementAvailable() bool {
+	return c.Engine != nil && c.Engine.MCPManagementAvailable()
+}
 
 func (c LocalCaller) Call(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
 	value, err := c.Engine.Invoke(ctx, method, raw)
@@ -203,6 +206,13 @@ func gatewayAvailable(c Caller) bool {
 	return true
 }
 
+func mcpManagementAvailable(c Caller) bool {
+	if cap, ok := c.(interface{ MCPManagementAvailable() bool }); ok {
+		return cap.MCPManagementAvailable()
+	}
+	return gatewayAvailable(c)
+}
+
 var toolTitles = map[string]string{
 	"audit_recent":         "Read recent audit events",
 	"checkpoint_read":      "Read workspace checkpoint",
@@ -238,6 +248,7 @@ var toolTitles = map[string]string{
 	"mcp_tools_search":     "Discover downstream MCP tools",
 	"mcp_tool_inspect":     "Inspect downstream MCP schema",
 	"mcp_tool_call":        "Call downstream MCP tool",
+	"mcp_server_manage":    "Manage downstream MCP server",
 	"fs_write":             "Write file",
 	"system_info":          "Inspect system",
 	"task_list":            "List tasks",
@@ -458,6 +469,10 @@ func New(caller Caller) *mcp.Server {
 			"Search enabled downstream MCP tools by keyword without loading their schemas. Use mcp_tool_inspect before calling.")
 		addTool[mcpgateway.ToolInput, mcpgateway.ToolInfo](server, caller, "mcp_tool_inspect",
 			"Read one downstream MCP tool's exact input/output JSON schemas before invoking it.")
+		if mcpManagementAvailable(caller) {
+			addTool[mcpgateway.ServerManageInput, mcpgateway.ServerManageOutput](server, caller, "mcp_server_manage",
+				"Add, update, remove, enable, disable, expose, hide or test a downstream MCP server. Requires unrestricted shell permission on the workstation; adding a stdio server can execute code.")
+		}
 		addTool[mcpgateway.CallInput, mcpgateway.ToolResult](server, caller, "mcp_tool_call",
 			"Invoke a tool on an explicitly enabled downstream MCP server. Arguments must match its inspected input schema; downstream permissions and side effects are independent of native filesystem/exec permissions.")
 	}

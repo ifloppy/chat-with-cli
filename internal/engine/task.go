@@ -16,7 +16,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/creack/pty"
 	"github.com/ifloppy/chat-with-cli/internal/protocol"
 	"github.com/ifloppy/chat-with-cli/internal/securefile"
 )
@@ -33,7 +32,7 @@ type TaskManager struct {
 type Task struct {
 	mu       sync.RWMutex
 	info     TaskInfo
-	pty      *os.File
+	pty      taskTerminal
 	logPath  string
 	tempDir  string
 	copyDone chan struct{}
@@ -74,13 +73,6 @@ func (m *TaskManager) loadHistory() {
 		}
 		m.history[info.ID] = info
 	}
-}
-
-func processExists(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	return syscall.Kill(pid, 0) == nil
 }
 
 func (m *TaskManager) Start(ctx context.Context, in StartTaskInput) (TaskInfo, error) {
@@ -205,25 +197,20 @@ func (m *TaskManager) Start(ctx context.Context, in StartTaskInput) (TaskInfo, e
 		cleanupTemp()
 		return TaskInfo{}, err
 	}
-	ptmx, err := pty.Start(cmd)
+	ptmx, err := startTaskTerminal(cmd)
 	if err != nil {
 		_ = logFile.Close()
 		_ = os.Remove(logPath)
 		cleanupTemp()
-		return TaskInfo{}, fmt.Errorf("start PTY: %w", err)
+		return TaskInfo{}, fmt.Errorf("start task terminal: %w", err)
 	}
-	killStartedProcess := func() {
-		pid := cmd.Process.Pid
-		if killErr := syscall.Kill(-pid, syscall.SIGKILL); killErr != nil {
-			_ = cmd.Process.Kill()
-		}
-	}
+	killStartedProcess := func() { _ = ptmx.Stop(syscall.SIGKILL) }
 	if err := m.engine.checkContext(ctx); err != nil {
 		killStartedProcess()
 		_ = ptmx.Close()
 		_ = logFile.Close()
 		_ = os.Remove(logPath)
-		_, _ = cmd.Process.Wait()
+		_ = cmd.Wait()
 		cleanupTemp()
 		return TaskInfo{}, err
 	}
@@ -270,8 +257,9 @@ func compactCommand(command string, max int) string {
 func (m *TaskManager) waitTask(task *Task, cmd *exec.Cmd, logFile *os.File) {
 	defer func() { <-m.slots }()
 	err := cmd.Wait()
-	_ = task.pty.Close()
+	task.pty.Finish()
 	<-task.copyDone
+	_ = task.pty.Close()
 	_ = logFile.Close()
 	if task.tempDir != "" {
 		_ = os.RemoveAll(task.tempDir)
@@ -418,18 +406,7 @@ func (m *TaskManager) StopAll(sig syscall.Signal) {
 	}
 	m.mu.RUnlock()
 	for _, task := range tasks {
-		task.mu.RLock()
-		pid := task.info.PID
-		task.mu.RUnlock()
-		if pid <= 0 {
-			continue
-		}
-		if err := syscall.Kill(-pid, sig); err == nil {
-			continue
-		}
-		if process, err := os.FindProcess(pid); err == nil {
-			_ = process.Signal(sig)
-		}
+		_ = task.pty.Stop(sig)
 	}
 }
 
@@ -450,10 +427,6 @@ func (m *TaskManager) stopContext(ctx context.Context, in StopTaskInput) error {
 	if task == nil {
 		return fmt.Errorf("task %q is not active", in.TaskID)
 	}
-	task.mu.RLock()
-	pid := task.info.PID
-	task.mu.RUnlock()
-
 	sig := syscall.SIGTERM
 	switch strings.ToUpper(strings.TrimSpace(in.Signal)) {
 	case "", "TERM":
@@ -470,14 +443,7 @@ func (m *TaskManager) stopContext(ctx context.Context, in StopTaskInput) error {
 	if err := m.engine.checkContext(ctx); err != nil {
 		return err
 	}
-	if err := syscall.Kill(-pid, sig); err == nil {
-		return nil
-	}
-	process, err := os.FindProcess(pid)
-	if err != nil {
-		return err
-	}
-	return process.Signal(sig)
+	return task.pty.Stop(sig)
 }
 
 func (m *TaskManager) List() TaskListOutput {

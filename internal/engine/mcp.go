@@ -14,6 +14,9 @@ func (e *Engine) SetMCPGateway(g *mcpgateway.Manager) {
 }
 
 func (e *Engine) GatewayAvailable() bool { return e.gateway != nil }
+func (e *Engine) MCPManagementAvailable() bool {
+	return e.gateway != nil && e.cfg.AllowExec && e.cfg.ExecSandbox == "none"
+}
 
 func (e *Engine) invokeGateway(ctx context.Context, method string, raw json.RawMessage) (any, error) {
 	if e.gateway == nil {
@@ -35,6 +38,15 @@ func (e *Engine) invokeGateway(ctx context.Context, method string, raw json.RawM
 			return nil, err
 		}
 		return e.gateway.Inspect(ctx, in.Server, in.Tool)
+	case "mcp_server_manage":
+		if !e.MCPManagementAvailable() {
+			return nil, errors.New("remote MCP management requires unrestricted shell execution permission")
+		}
+		in, err := decode[mcpgateway.ServerManageInput](raw)
+		if err != nil {
+			return nil, err
+		}
+		return e.gateway.Manage(ctx, in)
 	case "mcp_tool_call":
 		in, err := decode[mcpgateway.CallInput](raw)
 		if err != nil {

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"github.com/ifloppy/chat-with-cli/internal/securefile"
 	"net"
 	"net/http"
 	"net/url"
@@ -280,7 +281,7 @@ func saveManualAuthorizationURL(target string) (string, error) {
 		_ = os.Remove(path)
 		return "", err
 	}
-	if err := file.Chmod(0o600); err != nil {
+	if err := securefile.RestrictFile(file); err != nil {
 		return cleanup(err)
 	}
 	if _, err := file.WriteString(target + "\n"); err != nil {

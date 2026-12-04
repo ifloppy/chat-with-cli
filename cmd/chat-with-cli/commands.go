@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/ifloppy/chat-with-cli/internal/securefile"
 	"io"
 	"net/http"
 	"net/url"
@@ -31,7 +32,7 @@ func runInteractiveUI(args []string) error {
 	if len(args) != 0 {
 		return errors.New("the interactive UI does not accept arguments; choose an action from the menu")
 	}
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	tty, err := openLocalTTY()
 	if err != nil {
 		return errors.New("interactive UI requires a local terminal; use `chat-with-cli ui` from a TTY or run a subcommand directly")
 	}
@@ -604,7 +605,7 @@ func interactiveAgentSetup(reader *bufio.Reader, writer io.Writer) error {
 	allowExecSelected := selectedProfileAllowsExec(profile, capabilityFlags)
 	sandbox := "none"
 	if allowExecSelected {
-		currentSandbox := values.String("landlock", "agent.exec_sandbox")
+		currentSandbox := values.String("none", "agent.exec_sandbox")
 		sandbox, err = promptExecSandbox(reader, writer, currentSandbox)
 		if err != nil {
 			return err
@@ -776,9 +777,7 @@ func runAgentSetup(args []string) error {
 	if *allowComputer {
 		*allowScreen, *allowAccessibility = true, true
 	}
-	if *allowExec && (*profile == "read-write" || *profile == "all") && runtime.GOOS == "linux" && !flagWasSet(fs, "exec-sandbox") && strings.EqualFold(strings.TrimSpace(*execSandbox), "none") {
-		*execSandbox = "landlock"
-	}
+
 	if !*allowExec {
 		*execSandbox = "none"
 	}
@@ -1988,13 +1987,7 @@ func writeTextFile(path, content string, mode os.FileMode, force bool) error {
 	if err := os.Rename(tmpName, path); err != nil {
 		return err
 	}
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	err = dir.Sync()
-	_ = dir.Close()
-	return err
+	return securefile.SyncDir(filepath.Dir(path))
 }
 
 func defaultRelayConfigPath() string {

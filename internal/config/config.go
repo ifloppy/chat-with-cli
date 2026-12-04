@@ -198,7 +198,7 @@ func Write(path string, values map[string]any) error {
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0o600); err != nil {
+	if err := securefile.RestrictFile(tmp); err != nil {
 		_ = tmp.Close()
 		return err
 	}
@@ -219,13 +219,7 @@ func Write(path string, values map[string]any) error {
 	if err := os.Chmod(path, 0o600); err != nil {
 		return err
 	}
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	err = dir.Sync()
-	_ = dir.Close()
-	return err
+	return securefile.SyncDir(filepath.Dir(path))
 }
 
 func parseString(raw string) (string, error) {

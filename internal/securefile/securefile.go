@@ -63,6 +63,10 @@ func Open(path string, flags int, perm os.FileMode, label string) (*os.File, err
 		_ = file.Close()
 		return nil, err
 	}
+	if err := checkOpenedLink(file, label); err != nil {
+		_ = file.Close()
+		return nil, err
+	}
 	return file, nil
 }
 

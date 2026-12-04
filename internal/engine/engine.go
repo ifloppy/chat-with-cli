@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ifloppy/chat-with-cli/internal/securefile"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -197,7 +198,7 @@ func ensurePrivateDir(path string) error {
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return fmt.Errorf("state directory %q must be a real directory", path)
 	}
-	return os.Chmod(path, 0o700)
+	return securefile.RestrictDir(path)
 }
 
 func (e *Engine) killSwitchActive() bool {
@@ -506,7 +507,7 @@ func (e *Engine) invoke(ctx context.Context, method string, raw json.RawMessage)
 		return nil, err
 	}
 	switch method {
-	case "mcp_servers_list", "mcp_tools_search", "mcp_tool_inspect", "mcp_tool_call":
+	case "mcp_servers_list", "mcp_tools_search", "mcp_tool_inspect", "mcp_tool_call", "mcp_server_manage":
 		return e.invokeGateway(ctx, method, raw)
 	case "system_info":
 		host, _ := os.Hostname()

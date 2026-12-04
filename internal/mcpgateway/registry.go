@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ifloppy/chat-with-cli/internal/securefile"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 )
 
 const maxRegistryBytes = 1 << 20
+const DefaultMaxResultBytes = 8 << 20
+const MaxResultBytes = 16 << 20
 
 var validID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
@@ -29,11 +32,15 @@ type ServerConfig struct {
 }
 
 type Registry struct {
-	Version int                     `json:"version"`
-	Servers map[string]ServerConfig `json:"servers"`
+	Version        int                     `json:"version"`
+	MaxResultBytes int                     `json:"max_result_bytes,omitempty"`
+	Servers        map[string]ServerConfig `json:"servers"`
 }
 
 func DefaultPath() string {
+	if dir := os.Getenv("XDG_CONFIG_HOME"); dir != "" {
+		return filepath.Join(dir, "chat-with-cli", "mcp.json")
+	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "mcp.json"
@@ -44,6 +51,9 @@ func DefaultPath() string {
 func (r Registry) Validate() error {
 	if r.Version != 1 {
 		return fmt.Errorf("unsupported MCP registry version %d", r.Version)
+	}
+	if r.MaxResultBytes < 0 || r.MaxResultBytes > MaxResultBytes {
+		return fmt.Errorf("max_result_bytes must be between 0 and %d", MaxResultBytes)
 	}
 	for id, cfg := range r.Servers {
 		if !validID.MatchString(id) {
@@ -120,13 +130,16 @@ func Save(path string, r Registry) error {
 		return err
 	}
 	data = append(data, '\n')
+	if len(data) > maxRegistryBytes {
+		return errors.New("MCP registry exceeds 1 MiB")
+	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".mcp-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	if err := f.Chmod(0600); err != nil {
+	if err := securefile.RestrictFile(f); err != nil {
 		return err
 	}
 	if _, err := f.Write(data); err != nil {
@@ -141,12 +154,7 @@ func Save(path string, r Registry) error {
 	if err := os.Rename(f.Name(), path); err != nil {
 		return err
 	}
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
+	return securefile.SyncDir(filepath.Dir(path))
 }
 
 func ServerIDs(r Registry) []string {

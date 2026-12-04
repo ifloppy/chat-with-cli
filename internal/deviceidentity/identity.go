@@ -7,7 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,13 +63,15 @@ func Load(path string) (*Identity, error) {
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 		return nil, errors.New("device identity must be a regular non-symlink file")
 	}
-	if info.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("device identity %s must not be accessible by group/other", path)
-	}
-	if err := securefile.CheckSingleLink(info, "device identity"); err != nil {
+	file, err := securefile.Open(path, os.O_RDONLY, 0, "device identity")
+	if err != nil {
 		return nil, err
 	}
-	data, err := securefile.Read(path, "device identity")
+	defer file.Close()
+	if err := securefile.CheckPrivateFile(file); err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(file)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +107,7 @@ func (i *Identity) Save(path string) error {
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0o600); err != nil {
+	if err := securefile.RestrictFile(tmp); err != nil {
 		tmp.Close()
 		return err
 	}

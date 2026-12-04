@@ -112,6 +112,10 @@ func (c RemoteCaller) GatewayAvailable() bool {
 	return c.Broker != nil && c.Broker.DeviceSupportsGateway(c.Device)
 }
 
+func (c RemoteCaller) MCPManagementAvailable() bool {
+	return c.Broker != nil && c.Broker.DeviceSupportsFeature(c.Device, "mcp_management_v1")
+}
+
 func (b *Broker) DeviceSupportsGateway(device string) bool {
 	return b.DeviceSupportsFeature(device, "mcp_gateway_v1")
 }
@@ -146,6 +150,8 @@ func (b *Broker) Call(ctx context.Context, device, method string, raw json.RawMe
 	}
 	var requiredFeature string
 	switch method {
+	case "mcp_server_manage":
+		requiredFeature = "mcp_management_v1"
 	case "fs_read_image":
 		requiredFeature = "fs_read_image_v1"
 	case "computer_touch", "computer_launch", "computer_actions":

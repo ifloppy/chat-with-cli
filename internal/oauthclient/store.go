@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/ifloppy/chat-with-cli/internal/protocol"
@@ -32,6 +33,11 @@ func DefaultCredentialsPath() string {
 	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
 		return filepath.Join(xdg, "chat-with-cli", "credentials.json")
 	}
+	if runtime.GOOS == "windows" {
+		if dir, err := os.UserConfigDir(); err == nil {
+			return filepath.Join(dir, "chat-with-cli", "credentials.json")
+		}
+	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".config", "chat-with-cli", "credentials.json")
 }
@@ -39,6 +45,11 @@ func DefaultCredentialsPath() string {
 func DefaultConfigPath() string {
 	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
 		return filepath.Join(xdg, "chat-with-cli", "config.toml")
+	}
+	if runtime.GOOS == "windows" {
+		if dir, err := os.UserConfigDir(); err == nil {
+			return filepath.Join(dir, "chat-with-cli", "config.toml")
+		}
 	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".config", "chat-with-cli", "config.toml")
@@ -67,15 +78,18 @@ func loadStore(path string) (credentialStore, error) {
 		return store, err
 	}
 	defer file.Close()
-	if info, err := file.Stat(); err != nil {
+	if runtime.GOOS == "windows" {
+		if err := securefile.CheckPrivateFile(file); err != nil {
+			return store, err
+		}
+	} else if info, err := file.Stat(); err != nil {
 		return store, err
-	} else if info.Mode().Perm()&0o077 != 0 {
-		// Preserve the historical self-healing behavior, but chmod the already
-		// validated descriptor so a path replacement cannot change another inode.
-		if err := file.Chmod(0o600); err != nil {
+	} else if info.Mode().Perm()&0077 != 0 {
+		if err := file.Chmod(0600); err != nil {
 			return store, fmt.Errorf("secure credentials: %w", err)
 		}
 	}
+
 	data, err := io.ReadAll(file)
 	if err != nil {
 		return store, err
@@ -120,7 +134,7 @@ func saveStore(path string, store credentialStore) error {
 	}
 	name := tmp.Name()
 	defer os.Remove(name)
-	if err := tmp.Chmod(0o600); err != nil {
+	if err := securefile.RestrictFile(tmp); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -138,13 +152,7 @@ func saveStore(path string, store credentialStore) error {
 	if err := os.Rename(name, path); err != nil {
 		return err
 	}
-	dirFile, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	err = dirFile.Sync()
-	_ = dirFile.Close()
-	return err
+	return securefile.SyncDir(dir)
 }
 
 func SavedRelayForDevice(path, device string) (string, bool, error) {

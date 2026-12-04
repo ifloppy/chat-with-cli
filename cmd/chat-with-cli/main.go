@@ -124,7 +124,7 @@ func main() {
 }
 
 func interactiveTerminalAvailable() bool {
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	tty, err := openLocalTTY()
 	if err != nil {
 		return false
 	}
@@ -274,16 +274,6 @@ func applyCapabilityProfile(fs *flag.FlagSet, profile string, allowFileWrite, al
 	return nil
 }
 
-func applyExecSandboxDefault(fs *flag.FlagSet, profile string, allowExec bool, execSandbox *string) {
-	if !allowExec || flagWasSet(fs, "exec-sandbox") {
-		return
-	}
-	canonicalProfile, ok := canonicalCapabilityProfile(profile)
-	if ok && (canonicalProfile == "read-write" || canonicalProfile == "all") && runtime.GOOS == "linux" && strings.EqualFold(strings.TrimSpace(*execSandbox), "none") {
-		*execSandbox = "landlock"
-	}
-}
-
 func newEngine(roots []string, allowFileWrite, allowExec bool, execSandbox string, allowScreen, allowAccessibility, allowComputer bool, computerPersist, stateDir, killSwitchPath string, protectedPaths, redactLineTerms []string, maxActiveTasks int) (*engine.Engine, error) {
 	eng, err := engine.New(engine.Config{
 		Roots: roots, AllowFileWrite: allowFileWrite, AllowExec: allowExec, ExecSandbox: execSandbox, AllowScreen: allowScreen,
@@ -316,7 +306,6 @@ func runLocal(args []string) error {
 	if err := applyCapabilityProfile(fs, *profile, allowFileWrite, allowExec, allowScreen, allowAccessibility, allowComputer); err != nil {
 		return err
 	}
-	applyExecSandboxDefault(fs, *profile, *allowExec, execSandbox)
 	applyCodingRootDefault(roots, *allowFileWrite, *allowExec)
 	eng, err := newEngine(*roots, *allowFileWrite, *allowExec, *execSandbox, *allowScreen, *allowAccessibility, *allowComputer, *computerPersist, *stateDir, *killSwitchPath, nil, nil, *maxActiveTasks)
 	if err != nil {
@@ -377,7 +366,6 @@ func runServe(args []string) error {
 	if *token == "" && !loopbackListen(*listen) {
 		return fmt.Errorf("refusing unauthenticated non-loopback listen %q", *listen)
 	}
-	applyExecSandboxDefault(fs, *profile, *allowExec, execSandbox)
 	applyCodingRootDefault(roots, *allowFileWrite, *allowExec)
 	eng, err := newEngine(*roots, *allowFileWrite, *allowExec, *execSandbox, *allowScreen, *allowAccessibility, *allowComputer, *computerPersist, *stateDir, *killSwitchPath, nil, nil, *maxActiveTasks)
 	if err != nil {
@@ -630,9 +618,26 @@ func (c relayAccountCaller) GatewayAvailable() bool {
 	return seen
 }
 
+func (c relayAccountCaller) MCPManagementAvailable() bool {
+	if c.Broker == nil || c.OAuth == nil || c.UserID == "" {
+		return false
+	}
+	for _, d := range c.OAuth.OwnedMCPDevices(c.UserID) {
+		if d.Enabled && d.Online && c.Broker.DeviceSupportsFeature(d.Route, "mcp_management_v1") {
+			return true
+		}
+	}
+	return false
+}
+
 func defaultAgentStateDir() string {
 	if xdg := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); xdg != "" {
 		return filepath.Join(xdg, "chat-with-cli")
+	}
+	if runtime.GOOS == "windows" {
+		if dir, err := os.UserCacheDir(); err == nil {
+			return filepath.Join(dir, "chat-with-cli", "state")
+		}
 	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".local", "state", "chat-with-cli")
@@ -729,13 +734,7 @@ func writePrivateCredential(path, value string) error {
 	if err := os.Rename(tmpName, path); err != nil {
 		return err
 	}
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	err = dir.Sync()
-	_ = dir.Close()
-	return err
+	return securefile.SyncDir(filepath.Dir(path))
 }
 
 func runRelay(args []string) error {
@@ -1112,7 +1111,7 @@ func displayDeviceID(id string) string {
 }
 
 func chooseConnectApprovalMode() (string, error) {
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	tty, err := openLocalTTY()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "No interactive terminal detected; using the configured capability profile.")
 		return approvalConfigured, nil
@@ -1148,7 +1147,7 @@ type requestApprover struct {
 }
 
 func newTTYRequestApprover() (*requestApprover, io.Closer, error) {
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	tty, err := openLocalTTY()
 	if err != nil {
 		return nil, nil, errors.New("interactive approval mode requires a local terminal; use --approval-mode=configured or --approval-mode=allow-all for non-interactive starts")
 	}
@@ -1163,6 +1162,10 @@ func approvalCategory(method string) string {
 		return "filesystem-read"
 	case "fs_write", "fs_patch", "fs_delete", "fs_move", "fs_mkdir", "checkpoint_write":
 		return "filesystem-write"
+	case "mcp_server_manage":
+		return "mcp-management"
+	case "mcp_tool_call":
+		return "mcp-execution"
 	case "task_start", "task_read", "task_wait", "task_list", "task_send", "task_stop":
 		return "shell-exec"
 	case "computer_screenshot":
@@ -1190,11 +1193,11 @@ func (a *requestApprover) authorize(ctx context.Context, request protocol.Reques
 		fmt.Fprintf(a.writer, "\nChat with CLI request: %s [%s]\n", request.Method, category)
 		fmt.Fprint(a.writer, "Approve? [y] once  [s] this capability for session  [a] all for session  [n] deny: ")
 		line, err := a.reader.ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return err
+		if err != nil {
+			return fmt.Errorf("local approval input closed: %w", err)
 		}
 		switch strings.ToLower(strings.TrimSpace(line)) {
-		case "y", "yes", "":
+		case "y", "yes":
 			return nil
 		case "s", "session":
 			a.allowedCap[category] = true
@@ -1214,7 +1217,7 @@ func manualOAuthCallbackPrompt(ctx context.Context, manual oauthclient.ManualAut
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	tty, err := openLocalTTY()
 	if err != nil {
 		return "", errors.New("manual OAuth requires an interactive terminal; run the command from a TTY")
 	}
@@ -1426,8 +1429,8 @@ func runAgentCommand(command string, args []string) error {
 		*relayURL = defaultPublicRelayURL
 		log.Printf("no Relay was configured; using the default public Relay %s", defaultPublicRelayURL)
 	}
-	if _, configuredInFile := values.Raw("agent.exec_sandbox"); !configuredInFile {
-		applyExecSandboxDefault(fs, *profile, *allowExec, execSandbox)
+	if *approvalMode == approvalAllowAll {
+		*execSandbox = "none"
 	}
 	protectedPaths := []string{*credentials, *configPath}
 	if *identityPath != "" {

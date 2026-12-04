@@ -312,7 +312,7 @@ func TestAgentSetupRejectsLandlockRootOverlappingPrivateState(t *testing.T) {
 	err := runAgentSetup([]string{
 		"--config", configPath, "--state-dir", stateDir, "--credentials", credentials,
 		"--relay", "https://relay.example.test", "--root", workspace,
-		"--device", "landlock-overlap-device", "--profile", "A",
+		"--device", "landlock-overlap-device", "--profile", "A", "--exec-sandbox", "landlock",
 	})
 	if err == nil || !strings.Contains(err.Error(), "cannot create a Landlock coding configuration") {
 		t.Fatalf("overlapping Landlock setup was accepted: %v", err)
@@ -389,8 +389,8 @@ func TestAgentSetupAllProfileEnablesEveryCapability(t *testing.T) {
 			t.Fatalf("all profile config missing %q:\n%s", expected, text)
 		}
 	}
-	if runtime.GOOS == "linux" && !strings.Contains(text, `exec_sandbox = "landlock"`) {
-		t.Fatalf("coding profile did not select the Landlock default:\n%s", text)
+	if !strings.Contains(text, `exec_sandbox = "none"`) {
+		t.Fatalf("coding profile did not select the OS-account default:\n%s", text)
 	}
 }
 

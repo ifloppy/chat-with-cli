@@ -34,6 +34,16 @@ type CallInput struct {
 	Arguments map[string]any `json:"arguments,omitempty" jsonschema:"Arguments matching the tool input_schema returned by mcp_tool_inspect"`
 }
 
+type ServerManageInput struct {
+	Server string        `json:"server" jsonschema:"Server ID"`
+	Action string        `json:"action" jsonschema:"add, update, remove, enable, disable, expose, hide, or test"`
+	Config *ServerConfig `json:"config,omitempty" jsonschema:"Complete server configuration for add or update"`
+}
+type ServerManageOutput struct {
+	OK        bool `json:"ok"`
+	ToolCount int  `json:"tool_count,omitempty"`
+}
+
 type ServerInfo struct {
 	ID        string `json:"id"`
 	Transport string `json:"transport"`
@@ -113,9 +123,10 @@ func checkHTTPURL(value string) error {
 // Manager lazily connects downstream servers and observes registry edits.
 // Its per-server mutex serializes operations and prevents closing an in-use session.
 type Manager struct {
-	path    string
-	mu      sync.Mutex
-	entries map[string]*entry
+	path       string
+	mu         sync.Mutex
+	entries    map[string]*entry
+	registryMu sync.Mutex
 }
 
 func New(path string) *Manager { return &Manager{path: path, entries: make(map[string]*entry)} }
@@ -267,6 +278,69 @@ func (m *Manager) Inspect(ctx context.Context, server, tool string) (ToolInfo, e
 	return ToolInfo{}, fmt.Errorf("unknown MCP tool %q on %q", tool, server)
 }
 
+// Manage modifies the local registry using its existing validation and save path.
+func (m *Manager) Manage(ctx context.Context, in ServerManageInput) (ServerManageOutput, error) {
+	if err := ctx.Err(); err != nil {
+		return ServerManageOutput{}, err
+	}
+	if !validID.MatchString(in.Server) {
+		return ServerManageOutput{}, fmt.Errorf("invalid MCP server ID %q", in.Server)
+	}
+	if in.Action == "test" {
+		n, err := m.Probe(ctx, in.Server)
+		return ServerManageOutput{OK: err == nil, ToolCount: n}, err
+	}
+	m.registryMu.Lock()
+	defer m.registryMu.Unlock()
+	r, err := Load(m.path)
+	if err != nil {
+		return ServerManageOutput{}, err
+	}
+	cfg, exists := r.Servers[in.Server]
+	switch in.Action {
+	case "add", "update":
+		if (in.Action == "add" && exists) || (in.Action == "update" && !exists) {
+			return ServerManageOutput{}, fmt.Errorf("server %q existence conflicts with %s", in.Server, in.Action)
+		}
+		if in.Config == nil {
+			return ServerManageOutput{}, fmt.Errorf("config is required")
+		}
+		r.Servers[in.Server] = *in.Config
+	case "remove", "enable", "disable", "expose", "hide":
+		if !exists {
+			return ServerManageOutput{}, fmt.Errorf("unknown MCP server %q", in.Server)
+		}
+		if in.Config != nil {
+			return ServerManageOutput{}, fmt.Errorf("config is only accepted for add or update")
+		}
+		switch in.Action {
+		case "remove":
+			delete(r.Servers, in.Server)
+		case "enable":
+			cfg.Enabled = true
+		case "disable":
+			cfg.Enabled = false
+		case "expose":
+			cfg.Expose = true
+		case "hide":
+			cfg.Expose = false
+		}
+		if in.Action != "remove" {
+			r.Servers[in.Server] = cfg
+		}
+	default:
+		return ServerManageOutput{}, fmt.Errorf("unknown MCP management action %q", in.Action)
+	}
+	if err := ctx.Err(); err != nil {
+		return ServerManageOutput{}, err
+	}
+	if err := Save(m.path, r); err != nil {
+		return ServerManageOutput{}, err
+	}
+	_, err = m.refresh()
+	return ServerManageOutput{OK: err == nil}, err
+}
+
 // Probe connects to one explicitly exposed server and reports its tool count.
 func (m *Manager) Probe(ctx context.Context, server string) (int, error) {
 	e, err := m.get(server)
@@ -312,8 +386,16 @@ func (m *Manager) Call(ctx context.Context, server, tool string, args map[string
 	if err != nil {
 		return ToolResult{}, err
 	}
-	if len(raw) > 1<<20 {
-		return ToolResult{}, fmt.Errorf("MCP tool result exceeds 1 MiB limit")
+	registry, err := Load(m.path)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	limit := registry.MaxResultBytes
+	if limit == 0 {
+		limit = DefaultMaxResultBytes
+	}
+	if len(raw) > limit {
+		return ToolResult{}, fmt.Errorf("MCP tool result exceeds configured %d byte limit; request smaller results", limit)
 	}
 	return ToolResult{IsError: result.IsError, Content: result.Content, StructuredContent: result.StructuredContent}, nil
 }

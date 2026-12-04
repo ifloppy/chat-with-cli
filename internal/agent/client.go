@@ -402,7 +402,11 @@ func (c *Client) serve(parent context.Context, conn *websocket.Conn) error {
 
 func gatewayFeatures(eng *engine.Engine) []string {
 	if eng != nil && eng.GatewayAvailable() {
-		return []string{"mcp_gateway_v1"}
+		features := []string{"mcp_gateway_v1"}
+		if eng.MCPManagementAvailable() {
+			features = append(features, "mcp_management_v1")
+		}
+		return features
 	}
 	return nil
 }

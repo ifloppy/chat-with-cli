@@ -118,3 +118,71 @@ func TestRejectMalformedEndpointAndServerID(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoteManagementLifecycle(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "mcp.json")
+	g := New(path)
+	defer g.Close()
+	cfg := ServerConfig{Transport: "stdio", Command: "example-command", Enabled: true, Expose: true}
+	if _, err := g.Manage(ctx, ServerManageInput{Server: "test", Action: "add", Config: &cfg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Manage(ctx, ServerManageInput{Server: "test", Action: "add", Config: &cfg}); err == nil {
+		t.Fatal("duplicate add accepted")
+	}
+	cfg.Command = "updated"
+	if _, err := g.Manage(ctx, ServerManageInput{Server: "test", Action: "update", Config: &cfg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Manage(ctx, ServerManageInput{Server: "test", Action: "hide"}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Servers["test"].Expose || r.Servers["test"].Command != "updated" {
+		t.Fatalf("unexpected registry: %#v", r)
+	}
+	if _, err := g.Manage(ctx, ServerManageInput{Server: "test", Action: "remove"}); err != nil {
+		t.Fatal(err)
+	}
+	r, err = Load(path)
+	if err != nil || len(r.Servers) != 0 {
+		t.Fatalf("remove: %#v %v", r, err)
+	}
+	if _, err := g.Manage(ctx, ServerManageInput{Server: "../bad", Action: "add", Config: &cfg}); err == nil {
+		t.Fatal("invalid server ID accepted")
+	}
+}
+
+func TestConfiguredGatewayResultLimit(t *testing.T) {
+	server := mcp.NewServer(&mcp.Implementation{Name: "size-test", Version: "1"}, nil)
+	mcp.AddTool(server, &mcp.Tool{Name: "large"}, func(_ context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, struct{}, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: strings.Repeat("x", (1<<20)+1024)}}}, struct{}{}, nil
+	})
+	h := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil))
+	defer h.Close()
+	path := filepath.Join(t.TempDir(), "mcp.json")
+	r := Registry{Version: 1, Servers: map[string]ServerConfig{"size": {Transport: "streamable-http", URL: h.URL, Enabled: true, Expose: true}}}
+	if err := Save(path, r); err != nil {
+		t.Fatal(err)
+	}
+	g := New(path)
+	defer g.Close()
+	if _, err := g.Call(context.Background(), "size", "large", nil); err != nil {
+		t.Fatalf("default must accept >1 MiB: %v", err)
+	}
+	r.MaxResultBytes = 1 << 20
+	if err := Save(path, r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Call(context.Background(), "size", "large", nil); err == nil || !strings.Contains(err.Error(), "configured") {
+		t.Fatalf("expected configured result cap, got %v", err)
+	}
+	r.MaxResultBytes = MaxResultBytes + 1
+	if err := Save(path, r); err == nil {
+		t.Fatal("accepted excessive limit")
+	}
+}
