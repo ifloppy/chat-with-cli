@@ -299,7 +299,7 @@ func (d *PrivateDesktopConsent) Open(request context.Context, resource ownerdesk
 	lease.Lifetime = life
 	allowed := lease.Allowed
 	lease.Allowed = func(s ownerdesktop.Scope) bool {
-		return d.ctx.Err() == nil && d.binding.Active() && allowed(s)
+		return d.ctx.Err() == nil && d.approvalActive() && allowed(s)
 	}
 	source := &currentDesktopSource{enabled: true, engine: d.engine}
 	ctl, err := ownerdesktop.Open(request, resource, lease, source.openDevice)

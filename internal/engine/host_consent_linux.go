@@ -107,7 +107,7 @@ func (h *hostProvider) Request(parent context.Context, c deviceidentity.OwnerCha
 	select {
 	case <-ctx.Done():
 	case <-approved:
-		if a.Active() && a.approvalActive() {
+		if a.Active() {
 			return a, nil
 		}
 	}
@@ -193,10 +193,12 @@ func (a *hostApproval) listen(c deviceidentity.OwnerChallenge, approved chan str
 		}
 	}
 }
-func (a *hostApproval) Active() bool { return a != nil && a.ctx.Err() == nil && a.h.EnabledFor(a.h.e) }
-func (a *hostApproval) Close()       { a.cancel(); <-a.done }
+func (a *hostApproval) Active() bool {
+	return a != nil && a.ctx.Err() == nil && a.h.EnabledFor(a.h.e) && a.approvalActive()
+}
+func (a *hostApproval) Close() { a.cancel(); <-a.done }
 func (a *hostApproval) Open(parent context.Context, active func() bool) (PrivatePTY, error) {
-	if parent == nil || parent.Err() != nil || active == nil || !a.Active() || !a.approvalActive() || !active() || time.Now().Unix() >= a.confirmBy || !a.consumed.CompareAndSwap(false, true) {
+	if parent == nil || parent.Err() != nil || active == nil || !a.Active() || !active() || time.Now().Unix() >= a.confirmBy || !a.consumed.CompareAndSwap(false, true) {
 		return nil, errPrivatePTY
 	}
 	return a.h.open(parent, func() bool { return active() && a.Active() })

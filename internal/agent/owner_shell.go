@@ -60,6 +60,7 @@ type ownerStream struct {
 	started          time.Time
 	last             atomic.Int64
 	reading, writing atomic.Bool
+	hostActive       func() bool
 	cancel           context.CancelFunc
 }
 
@@ -261,6 +262,7 @@ func (s *ownerSocket) open(parent context.Context, e *engine.Engine, ch deviceid
 			}
 			return false
 		}
+		a.hostActive = approval.Active
 		p, err = approval.Open(ctx, active)
 	} else {
 		p, err = e.OpenPrivatePTY(ctx, engine.PrivatePTYSource{Enabled: true, Root: s.config.Root, AllowWrite: ch.ProjectWrite, OwnerActive: active})
@@ -311,7 +313,7 @@ func (s *ownerSocket) open(parent context.Context, e *engine.Engine, ch deviceid
 }
 
 func (a *ownerStream) live() bool {
-	return time.Since(a.started)-time.Duration(a.last.Load()) < 4*time.Second && time.Now().Unix() < a.scope.ExpiresAt
+	return time.Since(a.started)-time.Duration(a.last.Load()) < 4*time.Second && time.Now().Unix() < a.scope.ExpiresAt && (a.hostActive == nil || a.hostActive())
 }
 
 func (a *ownerStream) operate(ctx context.Context, f protocol.OwnerShellFrame, out *protocol.OwnerShellReply) bool {

@@ -14,11 +14,12 @@ import (
 type hostTerminalFlags struct {
 	enabled      bool
 	owner, route string
+	localConfig  string
 }
 
 func addHostTerminalFlags(fs *flag.FlagSet, device bool) *hostTerminalFlags {
 	f := new(hostTerminalFlags)
-	fs.BoolVar(&f.enabled, "host-terminal", false, "allow owner-only full Linux account PTY requests (always requires local confirmation)")
+	fs.BoolVar(&f.enabled, "host-terminal", false, "allow owner-only full Linux account PTY requests (local confirmation by default)")
 	fs.StringVar(&f.owner, "host-terminal-owner", "", "exact CWC account ID for host terminal requests")
 	if !device {
 		fs.StringVar(&f.route, "host-terminal-device", "", "owner terminal: one exact id/<device-id> enrollment")
@@ -61,7 +62,7 @@ func (f hostTerminalFlags) device(c *agent.Client, mode, profile string, v confi
 			return errors.New("restricted device profile")
 		}
 	}
-	provider, err := c.Engine.NewHostTerminal()
+	provider, err := c.Engine.NewHostTerminalWithApproval(localApproval(f.localConfig, "terminal", c.URL, f.owner, c.DeviceID))
 	if err != nil {
 		return err
 	}

@@ -13,11 +13,12 @@ import (
 type hostDesktopFlags struct {
 	enabled              bool
 	owner, origin, route string
+	localConfig          string
 }
 
 func addHostDesktopFlags(fs *flag.FlagSet, device bool) *hostDesktopFlags {
 	f := new(hostDesktopFlags)
-	fs.BoolVar(&f.enabled, "host-desktop", false, "allow owner-only current Wayland desktop requests, requiring fresh local consent")
+	fs.BoolVar(&f.enabled, "host-desktop", false, "allow owner-only current Wayland desktop requests (local confirmation by default; system screen selection required)")
 	fs.StringVar(&f.origin, "host-desktop-origin", "", "literal trusted HTTPS site, including any port")
 	fs.StringVar(&f.owner, "host-desktop-owner", "", "exact CWC owner account ID for current desktop")
 	if !device {
@@ -60,6 +61,6 @@ func (f hostDesktopFlags) device(c *agent.Client, mode, profile string, v config
 		strings.TrimSpace(c.Engine.Config().KillSwitchPath) == "" || !v.Bool(true, "agent.allow_screen") || !v.Bool(true, "agent.allow_computer_use") {
 		return errors.New("host desktop requires separate trusted site and owner pins, signed configured Linux desktop access and a stop file")
 	}
-	c.HostDesktop = &agent.HostDesktopConfig{OwnerID: f.owner, Origin: f.origin}
+	c.HostDesktop = &agent.HostDesktopConfig{OwnerID: f.owner, Origin: f.origin, AutoApprove: localApproval(f.localConfig, "desktop", f.origin, f.owner, c.DeviceID)}
 	return nil
 }

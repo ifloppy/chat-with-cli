@@ -80,6 +80,8 @@ func main() {
 	case "agent":
 		if len(os.Args) > 2 && os.Args[2] == "setup" {
 			err = runAgentSetup(os.Args[3:])
+		} else if len(os.Args) > 2 && os.Args[2] == "approval" {
+			err = runAgentApproval(os.Args[3:])
 		} else {
 			err = runAgent(os.Args[2:])
 		}
@@ -151,6 +153,7 @@ Maintenance:
 Advanced / server:
   cwc agent [flags]    Connect outbound to a relay (unattended)
   cwc agent setup      Create agent config and optional user unit
+  cwc agent approval   Show or change local terminal/desktop consent (auto|ask)
   cwc local [flags]    Run MCP over stdio on this machine
   cwc serve [flags]    Run direct Streamable HTTP MCP on this machine
   cwc relay [flags]    Run the public relay/MCP gateway
@@ -1500,6 +1503,9 @@ func runAgentCommand(command string, args []string) error {
 		*execSandbox = "none"
 	}
 	protectedPaths := []string{*credentials, *configPath}
+	if *configPath != "" {
+		protectedPaths = append(protectedPaths, approvalPath(*configPath, "terminal"), approvalPath(*configPath, "desktop"))
+	}
 	if *identityPath != "" {
 		protectedPaths = append(protectedPaths, *identityPath)
 	}
@@ -1518,6 +1524,7 @@ func runAgentCommand(command string, args []string) error {
 	audit.printInventory(*approvalMode, eng.Config())
 	client := &agent.Client{Engine: eng, URL: *relayURL, Device: *device, DeviceID: *deviceID, Token: *token, Identity: deviceIdentity, DebugConnect: *debug}
 	hostTerminal.read(fs, values, true)
+	hostTerminal.localConfig = *configPath
 	if hostTerminal.enabled {
 		if privateTerminal.enabled || privateDesktop.enabled {
 			return errors.New("host terminal cannot be combined with a private device route")
@@ -1538,6 +1545,7 @@ func runAgentCommand(command string, args []string) error {
 		return err
 	}
 	hostDesktop.read(fs, values, true)
+	hostDesktop.localConfig = *configPath
 	if err := hostDesktop.device(client, *approvalMode, *profile, values); err != nil {
 		return err
 	}
