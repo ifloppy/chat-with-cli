@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.0-alpha.20 · 2026-12-13
+
+- Start or stop the verified managed Agent from one dashboard control.
+  The dashboard leaves unrelated processes and unverified services alone.
+- Explicitly choosing All on supported Linux workstations now offers the
+  isolated terminal and private desktop when available. Per-feature opt-outs
+  take precedence. Existing profiles are not upgraded automatically and
+  browser access still requires a separate invitation.
+
 ## 0.1.0-alpha.19 · 2026-12-13
 
 - Make Remote workbench visible from the account header and My devices when
