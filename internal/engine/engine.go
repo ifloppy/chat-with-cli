@@ -26,6 +26,12 @@ type Engine struct {
 	audit     *auditLog
 	gateway   *mcpgateway.Manager
 
+	// Independent of task history: an optional device-local terminal must
+	// also be torn down synchronously when its authorizing connection ends.
+	privatePTYMu     sync.Mutex
+	privatePTY       *privatePTYLease
+	privatePTYClosed bool
+
 	killSwitchStop     chan struct{}
 	killSwitchDone     chan struct{}
 	killSwitchStopOnce sync.Once
@@ -317,6 +323,9 @@ func (e *Engine) closePortalSession() error {
 }
 
 func (e *Engine) Close() error {
+	e.privatePTYMu.Lock()
+	e.privatePTYClosed = true
+	e.privatePTYMu.Unlock()
 	e.stopKillSwitchWatcher()
 	e.EndRemoteSession()
 	return nil
@@ -328,6 +337,7 @@ func (e *Engine) Close() error {
 // connection context; this method handles background work explicitly.
 func (e *Engine) EndRemoteSession() {
 	e.tasks.StopAll(syscall.SIGKILL)
+	e.endPrivatePTY()
 	if e.gateway != nil {
 		e.gateway.Close()
 	}
