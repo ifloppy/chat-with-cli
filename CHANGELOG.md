@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.0-alpha.19 · 2026-12-13
+
+- Make Remote workbench visible from the account header and My devices when
+  enabled. Show which isolated features the Agent offers and how to set up
+  offline, unenrolled or older workstations.
+- Group workbench invitations by device and offer English and Chinese controls.
+  Existing shares still do not grant terminal or desktop access.
+- Reorganize device settings, sharing and access removal for desktop and
+  mobile. Keep the account forms usable without JavaScript.
+
 ## 0.1.0-alpha.18 · 2026-12-13
 
 - Preserve short Unix task output even if the command exits before the PTY

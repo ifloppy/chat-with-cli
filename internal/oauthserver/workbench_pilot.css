@@ -1,0 +1,45 @@
+.wb-page { max-width: 1080px; padding-block-start: 24px; overflow-wrap: anywhere; }
+.wb-page :is(h1,h2,h3,p) { margin: 0; }
+.wb-page h1 { font-size: clamp(29px, 4vw, 40px); letter-spacing: -.025em; }
+.wb-page h2 { font-size: 21px; }
+.wb-page h3 { font-size: 17px; }
+.wb-page p, .wb-page legend { color: var(--md-on-surface-variant); line-height: 1.55; }
+.wb-page :is(a,button,select,input):focus-visible { outline: 3px solid var(--md-primary); outline-offset: 3px; }
+.wb-nav, .wb-title, .wb-heading, .wb-actions, .wb-invite { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.wb-nav, .wb-title, .wb-heading { justify-content: space-between; }
+.wb-nav { padding-block: 0 16px; border-bottom: 1px solid var(--md-outline-variant); }
+.wb-title { margin-block: 26px 18px; }
+.wb-features { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,320px),1fr)); gap: 14px; }
+.wb-feature, .wb-panel { padding: 20px; border: 1px solid var(--md-outline-variant); border-radius: var(--md-radius-md); background: var(--md-surface-container-low); }
+.wb-feature { display: flex; gap: 14px; }
+.wb-feature svg { width: 44px; height: 44px; padding: 9px; flex-shrink: 0; background: var(--md-primary-container); color: var(--md-primary); border-radius: 12px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+.wb-feature h2 { font-size: 18px; }
+.wb-feature p { margin-top: 4px; font-size: 14px; }
+.wb-page .wb-trust { margin: 16px 0 26px; font-size: 14px; }
+.wb-panel { margin-top: 12px; }
+.wb-page > .wb-heading, .wb-page #setup { margin-top: 28px; }
+.wb-page .wb-heading + p, .wb-page .wb-panel > p { margin-top: 8px; }
+.wb-heading h3 { min-width: 0; flex: 1 1 200px; }
+.wb-panel form { margin: 0; }
+.wb-page .wb-invite, .wb-actions { margin-top: 16px; }
+.wb-page .wb-invite { align-items: end; gap: 16px; }
+.wb-page .wb-invite fieldset { display: flex; flex-wrap: wrap; gap: 8px; border: 0; padding: 0; min-width: 0; flex: 1 1 320px; }
+.wb-invite legend { padding: 0; font-size: 14px; margin-bottom: 6px; }
+.wb-invite label { display: flex; align-items: center; gap: 5px; min-height: 44px; margin: 0; font-weight: 500; }
+.wb-invite label:has(input:disabled), .wb-chip { color: var(--md-on-surface-variant); }
+.wb-invite select { width: auto; max-width: 20ch; margin: 0; min-height: 44px; }
+.wb-chip { display: inline-flex; gap: 6px; align-items: center; min-height: 28px; padding: 4px 11px; border-radius: 99px; font-size: 13px; font-weight: 600; background: var(--md-surface-container); }
+.wb-online { background: var(--md-success-container); color: var(--md-success); }
+.wb-online::before { content: ""; height: 7px; width: 7px; background: currentColor; border-radius: 50%; }
+.wb-page #setup code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--md-surface-container); border-radius: 8px; margin-top: 10px; }
+@media (max-width: 600px) {
+  .wb-page { padding-block-start: 16px; }
+  .wb-page h1 { font-size: 26px; }
+  .wb-title { margin-block: 16px; }
+  .wb-page :is(.wb-panel, .wb-feature) { padding: 16px; }
+  .wb-page .wb-invite { gap: 8px 16px; }
+  .wb-page .wb-invite fieldset { gap: 4px 12px; }
+  .wb-page .wb-invite > label { justify-content: space-between; width: 100%; }
+  .wb-page .wb-invite button { width: 100%; }
+  .wb-page :is(button,.button) { white-space: normal; height: auto; }
+}

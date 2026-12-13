@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/ifloppy/chat-with-cli/internal/deviceidentity"
+	"github.com/ifloppy/chat-with-cli/internal/protocol"
+	"github.com/ifloppy/chat-with-cli/internal/relay"
 )
 
 // An opt-in test of real form navigation in a fresh headless browser, with
@@ -37,11 +39,13 @@ func TestWorkbenchPilotBrowser(t *testing.T) {
 
 	mux := http.NewServeMux()
 	s.RegisterRoutes(mux)
-	p := newWorkbenchPilot(s, workbenchTerminal)
-	p.registerGrantRoutes(mux)
+	advertiseWorkbenchFixture(s, route, protocol.WorkbenchTerminal)
 	fixture := httptest.NewUnstartedServer(SecurityHeaders(mux))
 	defer fixture.Close()
 	s.base.Scheme, s.base.Host = "https", fixture.Listener.Addr().String()
+	if err := s.RegisterWorkbenchPilot(mux, relay.NewBroker(), WorkbenchPilotConfig{Terminal: true, Desktop: true}); err != nil {
+		t.Fatal(err)
+	}
 	fixture.StartTLS()
 
 	makeSession := func(u User) string {

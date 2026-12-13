@@ -75,7 +75,7 @@ func TestRenderUIPreview(t *testing.T) {
 		{ID: "preview-share-incoming", Route: "id/44444444444444444444444444444444", Device: "协作资料库 · Read only", Owner: "demo-team", Recipient: "demo-owner", Incoming: true, Enabled: true, DurationHours: 72, ExpiresAt: now.Add(72 * time.Hour), Selector: "d/4", Alias: "team-library", MCPURL: base + "/mcp/id/44444444444444444444444444444444", Permissions: []string{"File read", "Screen and UI read"}},
 	}
 	account := accountPageData{
-		Username: "demo-owner", Admin: true, PublicURL: base, PublicInstance: true,
+		Username: "demo-owner", Admin: true, PublicURL: base, PublicInstance: true, WorkbenchEnabled: true,
 		UsageMeteringEnabled: true, UsageQuotaBytes: 20 * gib, UsageUsedBytes: 5 * gib, UsageRemainingBytes: 15 * gib,
 		Devices: devices, Shares: shares, CSRFToken: "preview-only-not-a-real-token",
 		Sessions: []accountSessionView{
@@ -90,6 +90,7 @@ func TestRenderUIPreview(t *testing.T) {
 	render("home", "/?lang=zh-CN", landingTemplate, landingPageData{Version: "local-preview", Mode: ModePublic, Admin: true, GitHubURL: github, PublicURL: base, Locale: "zh-CN"}, "")
 	render("account", "/account?lang=zh-CN", accountTemplate, account, "ui")
 	emptyAccount := account
+	emptyAccount.WorkbenchEnabled = false
 	emptyAccount.Devices, emptyAccount.Shares, emptyAccount.Sessions, emptyAccount.Grants = nil, nil, nil, nil
 	emptyAccount.UsageUsedBytes, emptyAccount.UsageRemainingBytes = 0, emptyAccount.UsageQuotaBytes
 	render("account-empty", "/account?lang=zh-CN", accountTemplate, emptyAccount, "ui")

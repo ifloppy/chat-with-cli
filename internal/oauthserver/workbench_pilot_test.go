@@ -6,9 +6,23 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ifloppy/chat-with-cli/internal/deviceidentity"
+	"github.com/ifloppy/chat-with-cli/internal/protocol"
 )
+
+// The page reads the Broker's sanitized status snapshot. Real launch and
+// revocation are exercised separately with a signed, loopback-only Agent.
+func advertiseWorkbenchFixture(s *Server, route string, methods ...protocol.WorkbenchMethod) {
+	status := DeviceStatus{Device: route, Online: true, ConnectionID: "test-connection", ConnectedAt: time.Now()}
+	for _, method := range methods {
+		status.Capabilities.Features = append(status.Capabilities.Features, string(method))
+	}
+	s.SetDeviceStatusProvider(func() map[string]DeviceStatus {
+		return map[string]DeviceStatus{route: status}
+	})
+}
 
 func TestWorkbenchPilotGrantRoutes(t *testing.T) {
 	f := newControlFixture(t, false)
@@ -64,6 +78,9 @@ func TestWorkbenchPilotGrantRoutes(t *testing.T) {
 	normal := http.NewServeMux()
 	s.RegisterRoutes(normal)
 	newWorkbenchPilot(s, 0).registerGrantRoutes(normal)
+	if w := request(normal, "GET", "/account", owner, "", nil); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "data-account-workbench") {
+		t.Fatal("account advertised the disabled workbench")
+	}
 	if w := request(normal, "GET", page, owner, "", nil); w.Code != http.StatusNotFound {
 		t.Fatalf("default workbench status %d", w.Code)
 	}
@@ -72,6 +89,14 @@ func TestWorkbenchPilotGrantRoutes(t *testing.T) {
 	if w := request(mux, "GET", page, "", "", nil); w.Code != http.StatusForbidden {
 		t.Fatalf("anonymous status %d", w.Code)
 	}
+	if w := request(mux, "GET", page, owner, "", nil); !strings.Contains(w.Body.String(), "Offline") || !strings.Contains(w.Body.String(), "Not enrolled") || strings.Contains(w.Body.String(), "Issue invitation") {
+		t.Fatal("offline or legacy device was presented as ready")
+	}
+	advertiseWorkbenchFixture(s, route, protocol.WorkbenchDesktop)
+	if w := request(mux, "GET", page+"?lang=zh-CN", owner, "", nil); !strings.Contains(w.Body.String(), "未启用") || !strings.Contains(w.Body.String(), "远程管理 / PTY") || strings.Contains(w.Body.String(), "<script") || strings.Contains(w.Body.String(), `value="invite"`) {
+		t.Fatal("an online Agent offered the wrong feature or page was not localized")
+	}
+	advertiseWorkbenchFixture(s, route, protocol.WorkbenchTerminal)
 	if w := request(mux, "GET", page, owner, "", nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Issue invitation") || strings.Contains(w.Body.String(), "Dedicated desktop") {
 		t.Fatalf("owner dashboard status %d or wrong feature choices", w.Code)
 	}
@@ -127,6 +152,10 @@ func TestWorkbenchPilotGrantRoutes(t *testing.T) {
 		t.Fatal("entry unexpectedly followed account into other browser session")
 	}
 
+	advertiseWorkbenchFixture(s, route)
+	if w := request(mux, "GET", page, guest, "", nil); strings.Contains(w.Body.String(), "/account/workbench/terminal/open") || !strings.Contains(w.Body.String(), "Revoke workbench access") {
+		t.Fatal("provider disappeared but launch remained or revoke disappeared")
+	}
 	revoke := url.Values{"action": {"revoke"}, "route": {route}, "grant_id": {g.id}, "recipient": {f.guest.ID}}
 	if w := request(mux, "POST", action, owner, base, revoke); w.Code != http.StatusSeeOther {
 		t.Fatalf("revoke status %d", w.Code)

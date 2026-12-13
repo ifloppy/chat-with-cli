@@ -5,7 +5,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -14,10 +14,14 @@ ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "http://127.0.0.1:19480"
 
 
-def fixtures(directory):
+def fixtures(directory, submitted=None):
     # All requests are intercepted. No server, credentials or live POSTs.
     def serve(route):
         req = route.request
+        if submitted is not None and req.url == ORIGIN + "/account/action" and req.method == "POST":
+            submitted.append(parse_qs(req.post_data or "", keep_blank_values=True))
+            route.fulfill(status=200, content_type="text/plain", body="Fixture accepted")
+            return
         if not req.url.startswith(ORIGIN + "/") or req.method != "GET":
             route.abort()
             return
@@ -113,6 +117,126 @@ def check_account(page):
     assert page.evaluate("submitTest()")
 
 
+def check_devices(browser, directory, width, javascript=True):
+    """Submit real native forms, but only to in-memory Playwright fixtures."""
+    sent, errors = [], []
+    context = browser.new_context(locale="zh-CN", java_script_enabled=javascript,
+                                  viewport={"width": width, "height": 960})
+    context.route("**/*", fixtures(directory, sent))
+    page = context.new_page()
+    page.set_default_timeout(5000)
+    page.on("pageerror", lambda error: errors.append(error))
+
+    def open_device(index=0):
+        page.goto(ORIGIN + "/account")
+        if javascript:
+            expect(page.locator("md-icon-button").first).to_be_visible()
+        card = page.locator(".owned-devices .device-actions").nth(index)
+        card.locator(":scope > summary").click()
+        expect(card.locator(".device-action-list")).to_be_visible()
+        return card
+
+    def assert_fits(card):
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert card.evaluate("""card => {
+            const whole = card.getBoundingClientRect();
+            const body = card.querySelector('.device-action-list').getBoundingClientRect();
+            return body.width > whole.width * .93 &&
+              [...card.querySelectorAll('input:not([type=hidden]), select, button, summary, .dialog-trigger')]
+                .filter(node => node.getClientRects().length)
+                .every(node => {
+                  const rect = node.getBoundingClientRect();
+                  return rect.left >= whole.left - 1 && rect.right <= whole.right + 1;
+                });
+        }""")
+
+    def snapshot(name, locator):
+        output = os.getenv("CWC_DEVICE_SHOTS_DIR")
+        if output and javascript:
+            out = Path(output)
+            out.mkdir(parents=True, exist_ok=True)
+            locator.screenshot(path=str(out / f"{name}-{width}.png"))
+
+    def submit(form, action, expected):
+        before = len(sent)
+        form.locator('button[type="submit"]').click()
+        page.wait_for_url(ORIGIN + "/account/action")
+        assert len(sent) == before + 1, action
+        payload = sent[-1]
+        assert payload["action"] == [action]
+        assert payload["target"] == ["id/" + "1" * 32]
+        assert payload["csrf_token"] == ["preview-only-not-a-real-token"]
+        for key, value in expected.items():
+            assert payload[key] == value, (action, key)
+
+    try:
+        card = open_device()
+        area = page.locator(".owned-devices")
+        expect(area.locator(".device-workbench")).to_be_visible()
+        assert urlsplit(area.locator(".device-workbench").get_attribute("href")).path == "/account/workbench"
+        expect(card.locator(".device-risk-actions")).not_to_be_visible()
+        expect(card.locator(".share-invite form")).not_to_be_visible()
+        assert_fits(card)
+        alias = card.locator(".device-profile form:has([name=action][value=set-device-alias])")
+        if javascript:
+            expect(card.locator(".device-mode button").first).to_have_text("应用")
+            expect(card.locator(".device-toggle")).to_have_text("管理设备")
+            assert card.locator(".device-editor").evaluate(
+                "e => getComputedStyle(e).gridTemplateColumns.split(' ').length"
+            ) == (2 if width > 900 else 1)
+        snapshot("devices", area)
+        alias.locator("input[name=value]").fill("demo-alias")
+        submit(alias, "set-device-alias", {"value": ["demo-alias"]})
+
+        card = open_device()
+        mode = card.locator(".device-mode form").first
+        mode.locator("select").select_option("exclusive")
+        submit(mode, "set-device-control-mode", {"value": ["exclusive"]})
+
+        card = open_device()
+        if javascript:
+            card.locator(".device-profile .dialog-trigger").click()
+            rename = page.locator("dialog[open] form")
+        else:
+            rename = card.locator(".device-profile form:has([value=rename-device])")
+        rename.locator("input[name=value]").fill("Desk One")
+        submit(rename, "rename-device", {"value": ["Desk One"]})
+
+        card = open_device()
+        card.locator(".share-invite > summary").click()
+        invite = card.locator(".device-invite-form")
+        invite.locator("select").select_option("custom")
+        invite.locator(".device-permissions > summary").click()
+        assert_fits(card)
+        snapshot("share", card)
+        invite.locator("input[name=value]").fill("guest-demo")
+        invite.locator("input[name=password]").fill("local-mock-only")
+        submit(invite, "invite-device-share", {
+            "permission_profile": ["custom"], "duration_hours": ["24"],
+            "permission": ["file-read", "screen-read"], "value": ["guest-demo"],
+        })
+
+        card = open_device()
+        card.locator(".device-risk > summary").click()
+        expect(card.locator(".device-risk-actions")).to_be_visible()
+        assert_fits(card)
+        if javascript:
+            card.locator(".device-risk .dialog-trigger").click()
+            dialog = page.locator("dialog[open]")
+            expect(dialog.locator('input[name="confirm"]')).to_have_attribute("required", "")
+            dialog.locator("[data-dialog-cancel]").click()
+            expect(dialog).not_to_be_visible()
+        else:
+            expect(card.locator('.device-risk input[name="confirm"]')).to_be_visible()
+        assert len(sent) == 4, "opening or canceling a sensitive action submitted a form"
+        long_name = open_device(1)
+        long_name.locator(".device-metadata > summary").click()
+        assert_fits(long_name)
+        assert not errors, errors
+    finally:
+        context.close()
+
+
 def main():
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
         subprocess.run(["bash", "scripts/preview-ui.sh", "--export-only"], cwd=ROOT, check=True,
@@ -138,8 +262,11 @@ def main():
         expect(plain.locator(".connect-platform:visible")).to_have_count(4)
         plain.goto(ORIGIN + "/account-empty")
         expect(plain.locator('[href="/connect"]')).to_be_visible()
+        for width in (1440, 390):
+            check_devices(browser, Path(tmp).resolve(), width)
+        check_devices(browser, Path(tmp).resolve(), 390, javascript=False)
         browser.close()
-        print("PASS: guide, clipboard, forms, mobile layout and no-JS fallback")
+        print("PASS: guide, clipboard, forms, expanded devices at 1440/390, mobile layout and no-JS fallback")
 
 
 if __name__ == "__main__":

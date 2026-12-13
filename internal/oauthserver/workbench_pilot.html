@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="{{.Locale}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Text "Remote workbench" "远程管理 / PTY"}} · CWC</title>
+<link rel="stylesheet" href="/account/workbench/style.css"></head>
+<body><main class="page wb-page">
+<nav class="wb-nav"><a href="/account">← {{.Text "My account" "我的账户"}}</a><a href="/account/workbench?lang={{.Text "zh-CN" "en-US"}}" lang="{{.Text "zh-CN" "en-US"}}">{{.Text "中文" "English"}}</a></nav>
+<header class="wb-title">
+<h1>{{.Text "Remote workbench" "远程管理 / PTY"}}</h1>
+<a class="button outlined" href="/account/workbench?lang={{.Locale}}">{{.Text "Refresh status" "刷新状态"}}</a>
+</header>
+<div class="wb-features">
+{{range .Options}}
+<article class="wb-feature">
+{{if eq .Name "terminal"}}
+<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>
+<div><h2>{{$.Text "Terminal (PTY)" "终端（PTY）"}}</h2><p>{{$.Text "Temporary Linux shell. No network or host files." "临时 Linux 终端，不接入网络或主机文件。"}}</p></div>
+{{else}}
+<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="3"/><path d="M12 17v4m-5 0h10M6 7h6"/></svg>
+<div><h2>{{$.Text "Dedicated desktop" "独立桌面"}}</h2><p>{{$.Text "KWrite and KCalc on a private display, not your screen." "在独立画面使用 KWrite 和 KCalc，不接管本机屏幕。"}}</p></div>
+{{end}}
+</article>
+{{end}}
+</div>
+<p class="wb-trust">{{.Text "The Relay operator can see your session. Only invite people you trust. Never enter secrets." "Relay 运营方能看到会话内容。只邀请可信的人，不要输入密码或密钥。"}}</p>
+
+{{if .Grants}}
+<h2>{{.Text "Current invitations" "当前邀请"}}</h2>
+{{range .Grants}}{{$g := .}}
+<section class="wb-panel">
+<h3>{{.Device}} · {{.RecipientName}}</h3>
+<p>{{$.Text "Owner:" "设备所有者："}} {{.OwnerName}} · {{$.Text "Expires" "到期时间"}} {{.Expires}}</p>
+<div class="wb-actions">
+{{range .Choices}}
+{{if and (eq $g.Channel "accepted") ($g.Offers .Bit)}}
+<form method="post" action="{{.Open}}">
+<input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="route" value="{{$g.Route}}"><input type="hidden" name="grant_id" value="{{$g.GrantID}}">
+<button class="primary">{{if eq .Name "terminal"}}{{$.Text "Open Terminal" "打开终端（PTY）"}}{{else}}{{$.Text "Open Dedicated desktop" "打开独立桌面"}}{{end}}</button>
+</form>
+{{else}}
+<span class="wb-chip">{{if eq .Name "terminal"}}{{$.Text "Terminal (PTY)" "终端（PTY）"}}{{else}}{{$.Text "Dedicated desktop" "独立桌面"}}{{end}}{{if not ($g.Offers .Bit)}} · {{$.Text "unavailable" "暂不可用"}}{{end}}</span>
+{{end}}
+{{end}}
+{{if .AllowAccept}}<form method="post" action="/account/workbench/grants">
+<input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="lang" value="{{$.Locale}}">
+<input type="hidden" name="route" value="{{.Route}}"><input type="hidden" name="grant_id" value="{{.GrantID}}">
+{{range .Choices}}<input type="hidden" name="feature" value="{{.Name}}">{{end}}
+<button class="primary" name="action" value="accept">{{$.Text "Accept these features" "在此浏览器接受"}}</button></form>
+{{end}}
+<form method="post" action="/account/workbench/grants">
+<input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="lang" value="{{$.Locale}}">
+<input type="hidden" name="route" value="{{.Route}}"><input type="hidden" name="recipient" value="{{.Recipient}}"><input type="hidden" name="grant_id" value="{{.GrantID}}">
+<button class="outlined" name="action" value="revoke">{{$.Text "Revoke workbench access" "撤销工作台授权"}}</button></form>
+</div>
+{{if .DifferentBrowser}}<p>{{$.Text "Return to the browser that accepted this invitation." "请回到接受邀请的浏览器中使用。"}}</p>
+{{else if not .Offered}}<p>{{$.Text "Ask the device owner to reconnect the Agent with the invited features enabled, then refresh." "请设备所有者启用邀请中的功能并重新连接 Agent，然后刷新状态。"}}</p>{{end}}
+</section>
+{{end}}
+{{end}}
+
+{{if .Targets}}
+<div class="wb-heading"><h2>{{if .Ready}}{{.Text "Give temporary access" "授权给自己或受邀用户"}}{{else}}{{.Text "Device status" "设备状态"}}{{end}}</h2><a href="#setup">{{.Text "Set up the Agent" "如何启用 Agent"}}</a></div>
+{{if .Ready}}<p>{{.Text "Invite yourself or someone who has accepted a device share. Accept the invitation in the browser you will use." "可邀请自己或已接受设备共享的用户。请在将要使用的浏览器中接受邀请。"}}</p>
+{{if .Outgoing}}<p>{{.Text "A new invitation for the same device and recipient replaces their current access." "向同一用户重新发出同一设备的邀请，会替换原有授权。"}}</p>{{end}}
+{{end}}
+{{range .Targets}}{{$target := .}}
+<section class="wb-panel" data-workbench-state="{{.State}}">
+<div class="wb-heading"><h3>{{.Device}}</h3>
+{{if eq .State "legacy"}}<span class="wb-chip">{{$.Text "Not enrolled" "未注册设备身份"}}</span></div>
+<p>{{$.Text "This device has no signed identity. Update the Linux Agent and sign in with OAuth." "此设备没有签名身份。请更新 Linux Agent 并通过 OAuth 重新登录。"}} <a href="/connect#linux">{{$.Text "Connection guide" "查看连接指南"}}</a></p>
+{{else if eq .State "offline"}}<span class="wb-chip">{{$.Text "Offline" "离线"}}</span></div>
+<p>{{$.Text "Start the enrolled Agent on this device, then refresh its status." "请在设备上启动已登录的 Agent，然后刷新状态。"}} <a href="#setup">{{$.Text "Start options" "启动参数"}}</a></p>
+{{else if eq .State "paused"}}<span class="wb-chip">{{$.Text "Paused" "已暂停"}}</span></div>
+<p>{{$.Text "The Relay is not accepting Agent sessions. Contact its operator." "Relay 已暂停接入，请联系运营方。"}}</p>
+{{else if not .Offered}}<span class="wb-chip">{{$.Text "Not enabled" "未启用"}}</span></div>
+<p>{{$.Text "This Agent is online but offers no workbench features. Update it if needed, then enable the required options locally." "设备已在线，但没有提供工作台功能。请检查 Agent 版本，并在设备上显式启用所需功能。"}} <a href="#setup">{{$.Text "See start options" "查看启动参数"}}</a></p>
+{{else}}<span class="wb-chip wb-online">{{$.Text "Agent online" "Agent 在线"}}</span></div>
+<form class="wb-invite" method="post" action="/account/workbench/grants">
+<input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="lang" value="{{$.Locale}}">
+<input type="hidden" name="route" value="{{.Route}}">
+<label>{{$.Text "Recipient" "使用者"}}<select name="recipient" required>{{range .Recipients}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
+<fieldset><legend>{{$.Text "Choose at least one feature" "至少选择一项功能"}}</legend>
+{{range .Choices}}<label><input type="checkbox" name="feature" value="{{.Name}}"{{if not ($target.Offers .Bit)}} disabled{{else if $target.SingleFeature}} required{{end}}>
+{{if eq .Name "terminal"}}{{$.Text "Terminal (PTY)" "终端（PTY）"}}{{else}}{{$.Text "Dedicated desktop" "独立桌面"}}{{end}}
+{{if not ($target.Offers .Bit)}}<small>{{$.Text "Not enabled" "未启用"}}</small>{{end}}</label>{{end}}</fieldset>
+<label>{{$.Text "Expires in" "授权时长"}}<select name="duration"><option value="15">{{$.Text "15 minutes" "15 分钟"}}</option><option value="30">{{$.Text "30 minutes" "30 分钟"}}</option><option value="60">{{$.Text "1 hour" "1 小时"}}</option></select></label>
+<button class="primary" name="action" value="invite">{{$.Text "Issue invitation" "发出邀请"}}</button>
+</form>
+{{end}}
+</section>
+{{end}}
+{{else if not .Grants}}
+<section class="wb-panel"><h2>{{.Text "No active invitations" "暂无工作台邀请"}}</h2>
+<p>{{.Text "Connect a Linux workstation, or ask its owner for a workbench invitation. Sharing a device alone does not grant remote access." "连接一台 Linux 工作站，或请设备所有者单独发送工作台邀请。普通设备共享不包含工作台权限。"}}</p>
+<a class="button primary" href="/connect#linux">{{.Text "Connect a workstation" "连接工作站"}}</a></section>
+{{end}}
+<section id="setup" class="wb-panel">
+<h2>{{.Text "Enable on the workstation" "在设备上启用"}}</h2>
+<p>{{.Text "Use a current Linux Agent enrolled through OAuth. Add only the features you need to the existing startup command; keep your configuration and device flags." "使用已通过 OAuth 登录的新版 Linux Agent。保留现有配置和设备参数，只在启动命令中添加需要的功能。"}}</p>
+{{range .Options}}
+{{if eq .Name "terminal"}}<code>cwc agent --approval-mode=configured --workbench-terminal</code>
+{{else}}<code>cwc agent --approval-mode=configured --workbench-desktop</code>{{end}}
+{{end}}
+<p>{{.Text "Requires bubblewrap and a systemd user session with cgroup v2 limits." "需要 bubblewrap 和支持 cgroup v2 限制的 systemd 用户会话。"}}
+{{range .Options}}{{if eq .Name "desktop"}}{{$.Text "The desktop also needs KWin, Xwayland, KWrite, KCalc, dbus-run-session, xdotool, xrandr and Python Pillow." "独立桌面还需要 KWin、Xwayland、KWrite、KCalc、dbus-run-session、xdotool、xrandr 和 Python Pillow。"}}{{end}}{{end}}</p>
+</section>
+</main></body></html>

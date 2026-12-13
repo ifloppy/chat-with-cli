@@ -1,10 +1,13 @@
 package oauthserver
 
 import (
+	_ "embed"
 	"errors"
 	"html/template"
 	"net/http"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/ifloppy/chat-with-cli/internal/relay"
@@ -28,6 +31,11 @@ func (p *workbenchPilot) registerGrantRoutes(mux *http.ServeMux) {
 		return
 	}
 	mux.HandleFunc("GET /account/workbench", p.page)
+	mux.HandleFunc("GET /account/workbench/style.css", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write(workbenchPilotStyle)
+	})
 	mux.HandleFunc("POST /account/workbench/grants", p.grantAction)
 }
 
@@ -72,13 +80,13 @@ func (s *Server) RegisterWorkbenchPilot(mux *http.ServeMux, broker *relay.Broker
 }
 
 type workbenchFeatureChoice struct {
-	Bit               workbenchFeatures
-	Name, Label, Open string
+	Bit        workbenchFeatures
+	Name, Open string
 }
 
 var workbenchChoices = []workbenchFeatureChoice{
-	{workbenchTerminal, "terminal", "Terminal", "/account/workbench/terminal/open"},
-	{workbenchDesktop, "desktop", "Dedicated desktop", "/account/workbench/desktop/open"},
+	{workbenchTerminal, "terminal", "/account/workbench/terminal/open"},
+	{workbenchDesktop, "desktop", "/account/workbench/desktop/open"},
 }
 
 func (p *workbenchPilot) choices(f workbenchFeatures) []workbenchFeatureChoice {
@@ -117,16 +125,62 @@ func workbenchBrowserHandle(r *http.Request) string {
 	return tokenKey(cookies[0].Value)
 }
 
+type workbenchRecipient struct {
+	ID, Name string
+}
+
 type workbenchGrantRow struct {
+	Recipients                                                                    []workbenchRecipient
+	State                                                                         string
+	Offered                                                                       workbenchFeatures
 	Channel, Route, Device, Recipient, RecipientName, OwnerName, GrantID, Expires string
 	AllowAccept, DifferentBrowser                                                 bool
 	Choices                                                                       []workbenchFeatureChoice
 }
 
+func (r workbenchGrantRow) Offers(bit workbenchFeatures) bool {
+	return r.Offered&bit != 0
+}
+
+func (r workbenchGrantRow) SingleFeature() bool {
+	return r.Offered == workbenchTerminal || r.Offered == workbenchDesktop
+}
+
+// Hints for the UI, never authority. The launch POST still verifies the
+// browser, grant, current connection, advertised method and local provider.
+func (r *workbenchGrantRow) describe(status DeviceStatus) {
+	if r.State != "" {
+		return
+	}
+	if status.Device != r.Route || !status.Online || status.ConnectedAt.IsZero() || status.ConnectionID == "" {
+		r.State = "offline"
+		return
+	}
+	for _, c := range r.Choices {
+		method := (workbenchPermit{feature: c.Bit}).method()
+		if method.Valid() && slices.Contains(status.Capabilities.Features, string(method)) {
+			r.Offered |= c.Bit
+		}
+	}
+	r.State = "online"
+	if r.Offered == 0 {
+		r.State = "not-enabled"
+	}
+}
+
 type workbenchPage struct {
+	Locale          string
 	CSRF            string
 	Targets, Grants []workbenchGrantRow
 	Options         []workbenchFeatureChoice
+	Ready, Outgoing bool
+}
+
+func (p workbenchPage) Text(en, zh string) string {
+	if p.Locale == "zh-CN" {
+		return zh
+	}
+	return en
 }
 
 func (p *workbenchPilot) page(w http.ResponseWriter, r *http.Request) {
@@ -140,24 +194,47 @@ func (p *workbenchPilot) page(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "workbench unavailable", http.StatusForbidden)
 		return
 	}
-	data := workbenchPage{Options: p.choices(p.available), CSRF: p.access.csrfToken(handle)}
+	locale := uiLocale(r)
+	if locale == "auto" {
+		locale = "en-US"
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Header.Get("Accept-Language"))), "zh") {
+			locale = "zh-CN"
+		}
+	}
+	data := workbenchPage{Locale: locale, Options: p.choices(p.available), CSRF: p.access.csrfToken(handle)}
+	provider := s.statusProvider
 	deviceName := func(route string) string {
 		if name := s.deviceRecords[route].DisplayName; name != "" {
 			return name
 		}
 		return route
 	}
+	// Render one status and one invitation form per owned device. Only
+	// accepted shares can add another recipient; never default to a guest.
+	targetByRoute := make(map[string]int)
 	for route, owner := range s.devices {
 		if owner != user || !s.deviceAccessLocked(user, route, "mcp", now) {
 			continue
 		}
-		data.Targets = append(data.Targets, workbenchGrantRow{Route: route, Device: deviceName(route), Recipient: user, RecipientName: "This account"})
+		row := workbenchGrantRow{Route: route, Device: deviceName(route), Choices: data.Options}
+		row.Recipients = []workbenchRecipient{{ID: user, Name: data.Text("This account", "我自己")}}
+		rec := s.deviceRecords[route]
+		switch {
+		case s.persistenceFault || s.killSwitch || !s.agentEnabled:
+			row.State = "paused"
+		case rec.DevicePublicKey == "" || rec.OwnerID != user || route != "id/"+rec.ID:
+			row.State = "legacy"
+		}
+		targetByRoute[route] = len(data.Targets)
+		data.Targets = append(data.Targets, row)
 	}
 	for _, sh := range s.deviceShares {
-		if sh.OwnerID != user || !s.hasAcceptedShareLocked(sh.RecipientID, sh.Route, now) || !s.deviceAccessLocked(user, sh.Route, "mcp", now) {
+		i, owned := targetByRoute[sh.Route]
+		if !owned || sh.OwnerID != user || !s.hasAcceptedShareLocked(sh.RecipientID, sh.Route, now) {
 			continue
 		}
-		data.Targets = append(data.Targets, workbenchGrantRow{Route: sh.Route, Device: deviceName(sh.Route), Recipient: sh.RecipientID, RecipientName: s.users[sh.RecipientID].Username})
+		row := &data.Targets[i]
+		row.Recipients = append(row.Recipients, workbenchRecipient{ID: sh.RecipientID, Name: s.users[sh.RecipientID].Username})
 	}
 	for _, g := range p.access.grants {
 		if g.owner != user && g.recipient != user || !p.access.liveLocked(g, now) {
@@ -171,12 +248,30 @@ func (p *workbenchPilot) page(w http.ResponseWriter, r *http.Request) {
 				row.Channel = "accepted"
 			}
 		}
+		data.Outgoing = data.Outgoing || g.owner == user
 		data.Grants = append(data.Grants, row)
 	}
 	s.mu.Unlock()
+	var statuses map[string]DeviceStatus
+	if provider != nil && len(data.Targets)+len(data.Grants) != 0 {
+		statuses = provider()
+	}
+	for _, rows := range [][]workbenchGrantRow{data.Targets, data.Grants} {
+		for i := range rows {
+			rows[i].describe(statuses[rows[i].Route])
+		}
+	}
+	for _, row := range data.Targets {
+		data.Ready = data.Ready || row.Offered != 0
+		guests := row.Recipients[1:]
+		sort.Slice(guests, func(i, j int) bool { return guests[i].Name < guests[j].Name })
+	}
 	sort.Slice(data.Targets, func(i, j int) bool {
 		x, y := data.Targets[i], data.Targets[j]
-		return x.Device+"\x00"+x.RecipientName+"\x00"+x.Route < y.Device+"\x00"+y.RecipientName+"\x00"+y.Route
+		if (x.Offered != 0) != (y.Offered != 0) {
+			return x.Offered != 0
+		}
+		return x.Device+"\x00"+x.Route < y.Device+"\x00"+y.Route
 	})
 	sort.Slice(data.Grants, func(i, j int) bool { return data.Grants[i].GrantID < data.Grants[j].GrantID })
 	w.Header().Set("Cache-Control", "no-store")
@@ -189,7 +284,7 @@ func (p *workbenchPilot) page(w http.ResponseWriter, r *http.Request) {
 		MaxAge: int(sessionLifetime.Seconds()), HttpOnly: true,
 		Secure: s.base.Scheme == "https", SameSite: http.SameSiteStrictMode,
 	})
-	_ = workbenchPilotTemplate.Execute(w, data)
+	_ = executeSecurityTemplate(w, r, workbenchPilotTemplate, data)
 }
 
 func (p *workbenchPilot) grantAction(w http.ResponseWriter, r *http.Request) {
@@ -234,23 +329,17 @@ func (p *workbenchPilot) grantAction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "workbench action denied", http.StatusForbidden)
 		return
 	}
-	http.Redirect(w, r, "/account/workbench", http.StatusSeeOther)
+	target := "/account/workbench"
+	if lang := val("lang"); lang == "zh-CN" || lang == "en-US" {
+		target += "?lang=" + lang
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
-var workbenchPilotTemplate = template.Must(template.New("workbench-pilot").Parse(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CWC workbench</title><link rel="stylesheet" href="/assets/app.css"></head>
-<body><main class="page narrow"><a href="/account">Back to account</a><h1>CWC workbench</h1>
-<p>Grant access only to a person you trust. Terminal input and desktop content transit the Relay and may be visible to its operator. Device invitations alone do not enable these features.</p>
-<h2>Workstation invitations</h2>{{range .Grants}}{{$g := .}}<section class="card">
-<h3>{{.Device}} · {{.RecipientName}}</h3><p>Owner: {{.OwnerName}}. Expires at {{.Expires}}.</p>
-<ul>{{range .Choices}}<li>{{.Label}}</li>{{end}}</ul>
-{{if .AllowAccept}}<form method="post" action="/account/workbench/grants"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="route" value="{{.Route}}"><input type="hidden" name="grant_id" value="{{.GrantID}}">{{range .Choices}}<input type="hidden" name="feature" value="{{.Name}}">{{end}}<button name="action" value="accept">Accept these features</button></form>{{end}}
-{{if .DifferentBrowser}}<p>This invitation was accepted in another browser session.</p>{{end}}
-{{if eq .Channel "accepted"}}{{range .Choices}}<form method="post" action="{{.Open}}"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="route" value="{{$g.Route}}"><input type="hidden" name="grant_id" value="{{$g.GrantID}}"><button>Open {{.Label}}</button></form>{{end}}{{end}}
-<form method="post" action="/account/workbench/grants"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="route" value="{{.Route}}"><input type="hidden" name="recipient" value="{{.Recipient}}"><input type="hidden" name="grant_id" value="{{.GrantID}}"><button name="action" value="revoke">Revoke workbench access</button></form>
-</section>{{else}}<p>No current workbench invitations.</p>{{end}}
-<h2>Give temporary access</h2>{{range .Targets}}<section class="card"><h3>{{.Device}} · {{.RecipientName}}</h3><form method="post" action="/account/workbench/grants">
-<input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="route" value="{{.Route}}"><input type="hidden" name="recipient" value="{{.Recipient}}"><fieldset><legend>Features to allow</legend>{{range $.Options}}<label><input type="checkbox" name="feature" value="{{.Name}}"> {{.Label}}</label> {{end}}</fieldset>
-<label>Expires in <select name="duration"><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option></select></label>
-<button name="action" value="invite">Issue invitation</button></form></section>{{else}}<p>No eligible owned workstations or accepted device guests.</p>{{end}}
-</main></body></html>`))
+//go:embed workbench_pilot.css
+var workbenchPilotStyle []byte
+
+//go:embed workbench_pilot.html
+var workbenchPilotHTML string
+
+var workbenchPilotTemplate = template.Must(template.New("workbench-pilot").Parse(workbenchPilotHTML))

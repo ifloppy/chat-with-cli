@@ -35,9 +35,12 @@ const appJS = `
   const translations = {
     "zh-CN": {
       "Use this stable URL in ChatGPT. OAuth grants access to this account, and each tool call selects an owned or explicitly shared device.": "在 ChatGPT 中使用这个固定地址。通过 OAuth 授权账户后，每次工具调用可选择你拥有或获准共享的设备。",
+      "Remote workbench": "远程管理 / PTY",
+      "Device name": "设备名称", "Device settings": "设备设置",
+      "Disable or revoke": "停用或永久撤销", "Enable or revoke": "启用或永久撤销", "Remove access": "移除访问权限",
       "Device details": "设备详情",
       "Device ID": "设备 ID",
-      "Manage device": "管理设备",
+      "Manage device": "管理设备", "Apply": "应用",
       "Your AI, connected.": "让 AI 连接你的设备",
       "AI client": "AI 客户端",
       "Your device": "你的设备",
@@ -252,6 +255,10 @@ const appJS = `
     const language = locale();
     if (legacyPageTitle === null) legacyPageTitle = document.title;
     root.lang = language;
+    // The workbench keeps native, script-free invitation forms.
+    document.querySelectorAll("[data-account-workbench]").forEach((link) => {
+      link.setAttribute("href", "/account/workbench?lang=" + language);
+    });
     const dictionary = translations[language] || {};
     document.querySelectorAll("[data-i18n]").forEach((element) => {
       const key = element.dataset.i18n;

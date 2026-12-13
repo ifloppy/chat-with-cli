@@ -16,7 +16,7 @@ with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
     try:
         def session(role):
-            ctx = browser.new_context()
+            ctx = browser.new_context(locale="en-US")
             ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(relay + "/") else r.abort())
             ctx.add_cookies([{
                 "name": os.environ["CWC_TEST_COOKIE"], "value": os.environ["CWC_TEST_" + role],
