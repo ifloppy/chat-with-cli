@@ -1,7 +1,8 @@
 # Private owner authorization and project terminal (local prototype)
 
-**Off by default.** The private project terminal has a separate, explicitly
-registered route. Current-desktop leases have no browser registration here. The public workbench, legacy Agent path,
+**Off by default.** The private project terminal and experimental
+[current desktop](private-owner-desktop.md) have separate, explicitly
+registered routes. The public workbench, legacy Agent path,
 MCP grants, invites and profiles (including All) do not opt in. No database
 changes or new persisted sessions are required.
 

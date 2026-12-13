@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.0-alpha.21 · 2026-12-13
+
+- Add interactive browser terminal input and VT rendering, including Tab,
+  arrow keys, Ctrl+C, resizing and full-screen terminal applications.
+- On a **trusted private HTTPS Relay only**, the owner can request a Linux
+  [project terminal](docs/private-owner-lease.md) with a Landlock profile
+  (not All). Project writes require separate permission on both sides.
+- Add experimental [single-screen Wayland desktop control](docs/private-owner-desktop.md)
+  for Linux owners with a dedicated connection and a system screen picker.
+  Verified with synthetic displays only, not a physical KDE session.
+- Both private features default to off and require fresh browser and device
+  confirmation. The Relay can see the session. Public workbench invitations
+  still grant isolated sessions only.
+
 ## 0.1.0-alpha.20 · 2026-12-13
 
 - Start or stop the verified managed Agent from one dashboard control.
