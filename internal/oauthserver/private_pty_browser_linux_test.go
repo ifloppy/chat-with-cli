@@ -31,7 +31,13 @@ func runPTYBrowser(t *testing.T, host bool) {
 	if !host && os.Getenv("CWC_PRIVATE_PTY_TEST") != "1" || os.Getenv("CWC_WORKBENCH_BROWSER_TEST") != "1" {
 		t.Skip("requires explicit opt-in, systemd user scopes, bubblewrap, Landlock, Chromium, Vim and Playwright")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Second)
+	budget := 150 * time.Second
+	if host {
+		// The three preapproval cases also run Chromium, Vim and a full
+		// systemd-scope teardown instead of skipping the real PTY exercise.
+		budget = 195 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), budget)
 	defer cancel()
 	tmp := t.TempDir()
 	dir, err := os.Getwd()
@@ -61,7 +67,7 @@ func runPTYBrowser(t *testing.T, host bool) {
 	}
 	ends := []string{"revoke", "disconnect", "logout"}
 	if host {
-		ends = append(ends, "localstop", "kill", "browserstop", "pending")
+		ends = append(ends, "localstop", "kill", "browserstop", "pending", "auto-localstop", "auto-disable", "auto-revoke")
 	}
 	if sel := os.Getenv("CWC_HOST_PTY_CASE"); host && sel != "" {
 		ends = []string{sel}
@@ -69,7 +75,10 @@ func runPTYBrowser(t *testing.T, host bool) {
 	for _, end := range ends {
 		t.Run(end, func(t *testing.T) {
 			cmd := exec.CommandContext(ctx, cli, "test-private-pty-loopback")
-			cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "HOME=" + tmp, "PYTHONPATH=" + strings.TrimSpace(string(site)), "PYTHONDONTWRITEBYTECODE=1", "CWC_TEST_PRIVATE_END=" + end}
+			cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "HOME=" + tmp, "PYTHONPATH=" + strings.TrimSpace(string(site)), "PYTHONDONTWRITEBYTECODE=1", "CWC_TEST_PRIVATE_END=" + strings.TrimPrefix(end, "auto-")}
+			if host && strings.HasPrefix(end, "auto-") {
+				cmd.Env = append(cmd.Env, "CWC_TEST_AUTO=1")
+			}
 			want := "private project PTY passed"
 			if host {
 				cmd.Env = append(cmd.Env, "CWC_TEST_HOST_MODE=1")

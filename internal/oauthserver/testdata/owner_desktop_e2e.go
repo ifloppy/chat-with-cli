@@ -29,7 +29,7 @@ func TestCurrentDesktopPrivateLink(t *testing.T) {
 		t.Fatal("requires isolated consent fixture")
 	}
 	t.Setenv("XDG_SESSION_TYPE", "wayland")
-	for _, mode := range []string{"stop", "deny", "portal-denied", "logout", "site-stop", "site-deny", "site-portal-denied", "site-logout", "site-abort"} {
+	for _, mode := range []string{"stop", "deny", "portal-denied", "logout", "site-stop", "site-deny", "site-portal-denied", "site-logout", "site-abort", "site-auto-localstop", "site-auto-portal-denied", "site-auto-disable"} {
 		t.Run(mode, func(t *testing.T) { exercisePrivateDisplay(t, mode) })
 	}
 }
@@ -44,6 +44,10 @@ func exercisePrivateDisplay(t *testing.T, mode string) {
 		instance, method = ModePublic, protocol.HostDesktopMethod
 	}
 	t.Setenv("CWC_QT_ACTION", mode)
+	auto := host && strings.HasPrefix(mode, "auto-")
+	mode = strings.TrimPrefix(mode, "auto-")
+	marker := t.TempDir() + "/stop"
+	t.Setenv("CWC_QT_LOCAL_STOP", marker)
 	events := engine.FixtureSelectedMonitor(t, mode == "portal-denied")
 	mux := http.NewServeMux()
 	ts := httptest.NewUnstartedServer(SecurityHeaders(mux))
@@ -133,6 +137,16 @@ func exercisePrivateDisplay(t *testing.T, mode string) {
 	if host {
 		client.PrivateDesktop = nil
 		client.HostDesktop = &agent.HostDesktopConfig{OwnerID: owner, Origin: ts.URL}
+		if auto {
+			client.HostDesktop.AutoApprove = func() string {
+				if mode == "disable" {
+					if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+						return ""
+					}
+				}
+				return "fixture"
+			}
+		}
 	}
 	ended := make(chan error, 1)
 	go func() { ended <- client.Run(ctx) }()
@@ -219,7 +233,7 @@ func exercisePrivateDisplay(t *testing.T, mode string) {
 	}
 	browser := exec.CommandContext(ctx, "/usr/bin/node", "/test-browser.cjs", ts.URL, fullMode)
 	browser.Env = []string{"PATH=/usr/bin", "XDG_RUNTIME_DIR=/run/test", "HOME=/home/test", "LANG=C.UTF-8",
-		"TEST_PASSWORD=" + password, "TEST_PIN=" + base64.StdEncoding.EncodeToString(pin[:]), "GUEST=" + guestID}
+		"TEST_PASSWORD=" + password, "TEST_PIN=" + base64.StdEncoding.EncodeToString(pin[:]), "GUEST=" + guestID, "TEST_STOP_MARKER=" + marker}
 	out, err := browser.CombinedOutput()
 	if err != nil {
 		t.Fatalf("Chromium %s: %v %s", mode, err, out)
@@ -245,7 +259,10 @@ func exercisePrivateDisplay(t *testing.T, mode string) {
 	case <-time.After(3500 * time.Millisecond):
 		t.Fatal("Agent survived browser session")
 	}
-	if mode == "stop" || mode == "logout" {
+	if auto && mode == "portal-denied" && (len(events) == 0 || <-events != "portal-start") {
+		t.Fatal("auto mode did not reach the system picker")
+	}
+	if mode == "stop" || mode == "logout" || mode == "disable" || mode == "localstop" {
 		expected := []string{"pointer 800 500", "button 1", "button 0", "key a 1", "key a 0"}
 		if host && mode == "stop" {
 			expected = append(expected, "pointer 800 500", "right 1", "right 0", "ctrl 1", "key a 1", "key a 0", "ctrl 0",

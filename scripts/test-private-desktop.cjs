@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { chromium } = require("/test-driver");
 const [origin, fullMode] = process.argv.slice(2);
 const host = fullMode.startsWith("site-");
-const mode = fullMode.replace(/^site-/, "");
+const mode = fullMode.replace(/^site-/, "").replace(/^auto-/, "");
 assert.match(origin, /^https:\/\/127\.0\.0\.1:\d+$/);
 assert.equal(process.env.XDG_RUNTIME_DIR, "/run/test");
 assert(!process.env.WAYLAND_DISPLAY && !process.env.DISPLAY);
@@ -66,6 +66,8 @@ async function run() {
       assert.equal(await page.locator("button:visible").count(), 1);
       const visible = await page.locator("body").innerText();
       assert.match(visible, /Office laptop/);
+      assert.match(visible, /每次都要在本机按系统提示选屏/);
+      assert.equal(await page.locator("[name*=approve],input[type=checkbox]").count(), 0);
       assert(!visible.includes(approval.route) && !visible.includes("确认码"));
     }
     const post = (tab, action, fields, csrf = token) => tab.evaluate(async ({path, action, fields, csrf}) => {
@@ -81,6 +83,8 @@ async function run() {
     assert.equal(await post(page, "approve", {...approval, method:"other"}), 403);
     if (host) {
       assert.equal(await post(page, "approve", {...approval, password:"not-the-password"}), 403);
+      assert.equal(await post(page, "approve", {...approval, host_desktop_auto_approve:"true"}), 403);
+      assert.equal(await post(page, "approve", {...approval, auto_approve:"true"}), 403);
       assert.equal(await post(page, "approve", {...approval, purpose:"current-desktop-v1"}), 403);
     }
     const screen = page.locator("#screen");
@@ -98,6 +102,8 @@ async function run() {
       await page.getByText("已结束控制", {exact:true}).waitFor();
     } else if (mode === "deny" || mode === "portal-denied") {
       assert.equal((await approved).status(), 403);
+      assert(await screen.isHidden());
+      assert.equal(await post(page,"frame",{}),403);
       await page.getByText("未获得设备授权", {exact:true}).waitFor();
     } else {
       assert.equal((await approved).status(), 204);
@@ -147,6 +153,9 @@ async function run() {
         const ok = await page.evaluate(async csrf => (await fetch("/admin/logout", {
           method:"POST", body:new URLSearchParams({csrf_token:csrf})})).ok, logoutCSRF);
         assert(ok);
+      } else if (mode === "localstop" || mode === "disable") {
+        // Driver-only signal in isolated tmpfs. There is no browser policy API.
+        require("node:fs").writeFileSync(process.env.TEST_STOP_MARKER, mode, {flag:"wx"});
       } else {
         const stopped=page.waitForResponse(r=>r.url().endsWith("/stop"));
         await page.locator("#stop").click();

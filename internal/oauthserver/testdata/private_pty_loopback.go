@@ -51,6 +51,8 @@ func runPrivateBrowser() error {
 	}
 	defer os.RemoveAll(base)
 	host := os.Getenv("CWC_TEST_HOST_MODE") == "1"
+	auto := host && os.Getenv("CWC_TEST_AUTO") == "1"
+	var revoked atomic.Bool
 	home := filepath.Join(base, "fixture-home")
 	mode, method := ModePrivate, protocol.OwnerShellMethod
 	project, state := filepath.Join(base, "project"), filepath.Join(base, "device-state")
@@ -127,6 +129,9 @@ func runPrivateBrowser() error {
 		token, _, _, err = s.issueTokensLocked("loopback", owner.ID, resource, "agent:connect offline_access")
 	}
 	if host {
+		record := s.deviceRecords[route]
+		record.DisplayName = "Test laptop"
+		s.deviceRecords[route] = record
 		now := time.Now().Unix()
 		s.deviceShares[deviceShareKey(route, guest.ID)] = deviceShare{ID: randomToken(24), Route: route, OwnerID: owner.ID, RecipientID: guest.ID, CreatedAt: now, AcceptedAt: now, InviteExpires: now + int64(shareInviteLifetime/time.Second), Permissions: shareAll}
 	}
@@ -189,7 +194,16 @@ func runPrivateBrowser() error {
 	defer decisions.Close()
 	var observed atomic.Bool
 	if host {
-		provider, err := e.HostPTYFixture(home, readDecisions, &prompts)
+		var approve func() string
+		if auto {
+			approve = func() string {
+				if revoked.Load() {
+					return ""
+				}
+				return "fixture"
+			}
+		}
+		provider, err := e.HostPTYFixture(home, readDecisions, &prompts, approve)
 		if err != nil {
 			return err
 		}
@@ -274,7 +288,15 @@ func runPrivateBrowser() error {
 		}
 		return cmd.Wait()
 	}
-	for i, decision := range []string{"deny", "allow"} {
+	steps := []string{"deny", "allow"}
+	wantPrompts := int32(2)
+	if auto {
+		// No out-of-band approval message in this case. Only the visible
+		// local stop control and per-session signed device decision remain.
+		steps = nil
+		wantPrompts = 1
+	}
+	for i, decision := range steps {
 		if !events.Scan() || events.Text() != decision {
 			return errors.New("expected local decision")
 		}
@@ -304,7 +326,7 @@ func runPrivateBrowser() error {
 		}
 	}
 	end := os.Getenv("CWC_TEST_PRIVATE_END")
-	if !events.Scan() || events.Text() != end || prompts.Load() != 2 {
+	if !events.Scan() || events.Text() != end || prompts.Load() != wantPrompts {
 		return errors.New("missing end-of-session signal")
 	}
 	done := e.PrivatePTYFixtureDone()
@@ -323,6 +345,11 @@ func runPrivateBrowser() error {
 		}
 	}
 	switch end {
+	case "disable":
+		if !auto {
+			return errors.New("expected local preapproval")
+		}
+		revoked.Store(true)
 	case "kill":
 		if err := os.WriteFile(cfg.KillSwitchPath, []byte("stop"), 0600); err != nil {
 			return err

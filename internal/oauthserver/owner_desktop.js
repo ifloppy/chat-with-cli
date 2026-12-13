@@ -99,11 +99,11 @@
   start.addEventListener("click", async () => {
     if (active || start.hidden) return;
     const intent = {confirm:"yes", purpose:start.dataset.purpose, route:start.dataset.route, input:"yes"};
-    if (host) hint.textContent = "在电脑上点「仅本次允许并选屏」，然后选择要共享的屏幕。";
+    if (host) hint.textContent = "请在这台电脑的系统弹窗选择要共享的屏幕。即使 CWC 已自动批准，也需要选屏。";
     active = true;
     start.hidden = true;
     stop.hidden = false;
-    status.textContent = "等待设备端确认选屏";
+    status.textContent = "等待本机选屏";
     try {
       await send("approve", intent, 152000);
       if (active) void refresh();

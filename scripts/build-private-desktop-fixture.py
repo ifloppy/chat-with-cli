@@ -18,6 +18,10 @@ with tempfile.TemporaryDirectory(prefix="cwc-desktop-test-") as directory:
 
     # Reuse the same isolated D-Bus service as the provider-level tests.
     portal = (engine / "current_desktop_linux_test.go").read_text()
+    # A rejected request alone would not prove the chooser really ran.
+    marker = "if session != testPortalPath || f.deny {"
+    assert portal.count(marker) == 1
+    portal = portal.replace(marker, 'if os.Getenv("CWC_QT_ACTION") == "auto-portal-denied" { f.events <- "portal-start" }; ' + marker)
     portal += """
 func FixtureSelectedMonitor(t *testing.T, decline bool) <-chan string {
  return newPortalStub(t,"BLUE",decline).events
@@ -37,14 +41,26 @@ func syntheticWindow(ctx context.Context)(*exec.Cmd,error){
 from PySide6.QtTest import QTest
 app, window = create_window()
 assert app.platformName() == 'offscreen'
-target = window.stop if sys.argv[1] == "deny" else window.allow
 from PySide6.QtWidgets import QLineEdit
 assert not window.findChildren(QLineEdit)
 assert len(window.findChildren(QPushButton)) == 2  # Reject or allow, no extra challenge
-QTimer.singleShot(800, lambda: QTest.mouseClick(target, Qt.MouseButton.LeftButton))
+if sys.argv[1].startswith("auto-"):
+    assert window.approved and not window.allow.isVisible()
+    assert window.stop.isVisible() and window.stop.text() == "立即停止控制"
+    if sys.argv[1] == "auto-localstop":
+        def stop_locally():
+            if os.path.exists(sys.argv[2]):
+                QTest.mouseClick(window.stop, Qt.MouseButton.LeftButton)
+            else:
+                QTimer.singleShot(80, stop_locally)
+        QTimer.singleShot(80, stop_locally)
+else:
+    assert not window.approved and window.allow.isVisible()
+    target = window.stop if sys.argv[1] == "deny" else window.allow
+    QTimer.singleShot(800, lambda: QTest.mouseClick(target, Qt.MouseButton.LeftButton))
 sys.exit(app.exec())
 `
- cmd:=exec.CommandContext(ctx,"/usr/bin/python3","-I","-B","-u","-c",qt,os.Getenv("CWC_QT_ACTION"))
+ cmd:=exec.CommandContext(ctx,"/usr/bin/python3","-I","-B","-u","-c",qt,os.Getenv("CWC_QT_ACTION"),os.Getenv("CWC_QT_LOCAL_STOP"))
  cmd.Env=[]string{"PATH=/usr/bin","XDG_RUNTIME_DIR=/run/test","LANG=C.UTF-8","HOME=/home/test","QT_QPA_PLATFORM=offscreen"}
  return cmd,nil
 }

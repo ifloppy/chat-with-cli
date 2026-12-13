@@ -37,7 +37,7 @@ canvas { display:block; max-width:100%; max-height:72vh; margin:auto; touch-acti
 {{if .Host}}
 <h2>{{.Device}}</h2>
 <p>以 <b>{{.Owner}}</b> 登录。控制的是这台电脑当前的桌面和键鼠，不是隔离应用。</p>
-<p>在本机点「仅本次允许并选屏」，再按系统提示选屏。75 秒内确认，每次最多 5 分钟。控制期间 Agent 操作暂停。</p>
+<p>每次都要在本机按系统提示选屏。若 CWC 先弹出确认，请点「仅本次允许并选屏」。申请页 75 秒内有效，每次最多 5 分钟。控制期间 Agent 操作暂停。</p>
 <p><strong>{{.Request.Origin}}</strong> 的管理员可以看到画面和输入，请先收起敏感内容。</p>
 {{else}}
 <strong>你将控制设备当前的屏幕和键鼠，不是隔离应用。</strong>

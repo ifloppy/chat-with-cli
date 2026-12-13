@@ -13,6 +13,7 @@ target = urlsplit(url)
 assert target.scheme == "https" and target.hostname == "127.0.0.1" and target.port
 assert not target.path and not target.username
 host = os.environ.get("CWC_TEST_HOST_MODE") == "1"
+auto = host and os.environ.get("CWC_TEST_AUTO") == "1"
 prefix = url + ("/account/host-terminal" if host else "/account/private-terminal")
 account = url + ("/account" if host else "/admin")
 password = os.environ.pop("CWC_TEST_PRIVATE_PASSWORD")
@@ -116,7 +117,13 @@ with sync_playwright() as pw:
             assert set(form) == {"purpose", "route", "input", "confirm"}
             expect(page.locator("input:not([type=hidden])")).to_have_count(0)
             expect(page.locator("body")).not_to_contain_text("确认码")
+            expect(page.locator("button:visible")).to_have_count(1)
+            expect(page.locator("#status")).to_contain_text("默认在本机")
+            expect(page.locator("body")).to_contain_text("Test laptop")
+            assert form["route"] not in page.locator("body").inner_text()
             denied(owner, password=password)
+            denied(owner, host_terminal_auto_approve="true")
+            denied(owner, auto_approve="true")
         request = page.get_by_role("button", name="申请主机终端" if host else "Request project terminal")
         if host and os.environ["CWC_TEST_PRIVATE_END"] == "pending":
             denied(other, "stop")
@@ -144,14 +151,16 @@ with sync_playwright() as pw:
                 device("canceled", "gone")
             assert not errors, errors
             raise SystemExit(0)
+        if not auto:
+            request.click()
+            device("deny", "confirmed")
+            expect(page.locator("#status")).to_contain_text("已拒绝" if host else "declined")
+            assert page.goto(prefix).ok
+            if host:
+                expect(page.locator("input:not([type=hidden])")).to_have_count(0)
         request.click()
-        device("deny", "confirmed")
-        expect(page.locator("#status")).to_contain_text("已拒绝" if host else "declined")
-        assert page.goto(prefix).ok
-        if host:
-            expect(page.locator("input:not([type=hidden])")).to_have_count(0)
-        request.click()
-        device("allow", "confirmed")
+        if not auto:
+            device("allow", "confirmed")
         expect(page.locator("#state")).to_have_text("Connected")
         expect(page.get_by_role("heading")).to_have_text("主机终端" if host else "Private device terminal")
         expect(page.locator(".bar")).to_contain_text("真实用户会话" if host else "Project · read/write")

@@ -110,7 +110,8 @@ func (h *ownerTerminal) prepare(w http.ResponseWriter, r *http.Request) {
 	h.mu.Unlock()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if h.resource.Purpose == deviceidentity.HostShell {
-		_ = hostConfirmation.Execute(w, struct{ Nonce, CSRF, Route, Owner string }{nonce, g.csrf, h.resource.Route, h.resource.OwnerID})
+		owner, name := g.displayLabels()
+		_ = hostConfirmation.Execute(w, struct{ Nonce, CSRF, Route, Owner, Device string }{nonce, g.csrf, g.challenge.Route, owner, name})
 		return
 	}
 	_ = ownerConfirmation.Execute(w, struct {

@@ -13,7 +13,7 @@ import (
 
 // HostPTYFixture uses the normal Linux process supervisor around a test-only
 // shell wrapper. Its only writable host bind is the disposable fixture home.
-func (e *Engine) HostPTYFixture(home string, decisions *os.File, prompts *atomic.Int32) (HostTerminal, error) {
+func (e *Engine) HostPTYFixture(home string, decisions *os.File, prompts *atomic.Int32, autoApprove func() string) (HostTerminal, error) {
 	if !filepath.IsAbs(home) || filepath.Base(home) != "fixture-home" {
 		return nil, errPrivatePTY
 	}
@@ -38,21 +38,27 @@ exec /usr/bin/bwrap --unshare-all --die-with-parent --cap-drop ALL \
 	if err := os.WriteFile(shell, []byte(wrapper), 0700); err != nil {
 		return nil, err
 	}
-	h := &hostProvider{e: e, account: hostAccount{name: "fixture-user", shell: shell, home: home, path: local + ":/usr/bin:/bin"}}
+	h := &hostProvider{e: e, autoApprove: autoApprove, account: hostAccount{name: "fixture-user", shell: shell, home: home, path: local + ":/usr/bin:/bin"}}
 	h.prompt = func(ctx context.Context) (*exec.Cmd, error) {
 		const script = `
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLineEdit
 app,window=create_window()
 assert not window.findChildren(QLineEdit)
-assert not window.allow.isEnabled()
 assert app.platformName()=="offscreen"
-assert window.stop.text()=="拒绝" and not window.approved
+auto = sys.argv[1] == "1"
+if auto:
+    assert window.approved and not window.allow.isVisible()
+    assert window.stop.isVisible() and window.stop.text()=="立即停止"
+else:
+    assert not window.allow.isEnabled()
+    assert window.stop.text()=="拒绝" and not window.approved
 def decision():
     msg=os.read(3,8)
     if msg in (b"cancel",b"reject"):
         QTest.mouseClick(window.stop,Qt.MouseButton.LeftButton)
     elif msg==b"allow":
+        assert not auto
         def click_once():
             assert window.allow.isEnabled() and window.exposed and not window.approved
             assert window.stop.hasFocus()
@@ -70,7 +76,7 @@ QTimer.singleShot(450,mark_visible)
 sys.exit(app.exec())
 `
 		prompts.Add(1)
-		cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-B", "-u", "-c", hostConsentWindow+script)
+		cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-B", "-u", "-c", hostConsentWindow+script, os.Getenv("CWC_TEST_AUTO"))
 		cmd.Dir = "/"
 		cmd.Env = []string{"QT_QPA_PLATFORM=offscreen", "HOME=" + home, "PATH=/usr/bin", "LANG=C.UTF-8"}
 		cmd.ExtraFiles = []*os.File{decisions}

@@ -126,6 +126,19 @@ func (g *privateOwnerRequest) validLocked(fingerprint string, now time.Time) boo
 		s.verifyAccessKeyLocked(fingerprint, s.absolute("/agent/"+c.Route), "agent:connect")
 }
 
+// Human-readable labels only. Authorization uses the signed request, never
+// a username, alias or display name.
+func (g *privateOwnerRequest) displayLabels() (string, string) {
+	g.s.mu.Lock()
+	name := g.s.deviceRecords[g.challenge.Route].DisplayName
+	owner := g.s.users[g.challenge.OwnerID].Username
+	g.s.mu.Unlock()
+	if name == "" || name == g.challenge.Route || "id/"+name == g.challenge.Route {
+		name = "我的电脑"
+	}
+	return owner, name
+}
+
 // Use a one-request synchronizer token, never the existing account/workbench
 // CSRF cookie. Post headers must accompany EACH operation, including frames.
 func (g *privateOwnerRequest) browser(r *http.Request) bool {

@@ -120,13 +120,7 @@ func (h *ownerDesktop) page(w http.ResponseWriter, r *http.Request) {
 	h.pending = g
 	h.mu.Unlock()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	h.s.mu.Lock()
-	name := h.s.deviceRecords[g.challenge.Route].DisplayName
-	owner := h.s.users[g.challenge.OwnerID].Username
-	h.s.mu.Unlock()
-	if name == "" || name == g.challenge.Route || "id/"+name == g.challenge.Route {
-		name = "我的电脑"
-	}
+	owner, name := g.displayLabels()
 	_ = ownerDesktopPage.Execute(w, struct {
 		Nonce, CSRF, Device, Owner string
 		Request                    deviceidentity.OwnerChallenge
