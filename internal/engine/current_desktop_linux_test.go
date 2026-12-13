@@ -135,10 +135,14 @@ func (f *currentPortalStub) NotifyPointerMotionAbsolute(session dbus.ObjectPath,
 	return nil
 }
 func (f *currentPortalStub) NotifyPointerButton(session dbus.ObjectPath, _ map[string]dbus.Variant, button int32, down uint32) *dbus.Error {
-	if session != testPortalPath || button != 0x110 {
+	if session != testPortalPath || button != 0x110 && button != 0x111 {
 		return dbus.MakeFailedError(errCurrentDesktop)
 	}
-	f.events <- fmt.Sprintf("button %d", down)
+	name := "button"
+	if button == 0x111 {
+		name = "right"
+	}
+	f.events <- fmt.Sprintf("%s %d", name, down)
 	return nil
 }
 func (f *currentPortalStub) NotifyPointerAxisDiscrete(session dbus.ObjectPath, _ map[string]dbus.Variant, axis uint32, steps int32) *dbus.Error {
@@ -152,7 +156,14 @@ func (f *currentPortalStub) NotifyKeyboardKeysym(session dbus.ObjectPath, _ map[
 	if session != testPortalPath {
 		return dbus.MakeFailedError(errCurrentDesktop)
 	}
-	f.events <- fmt.Sprintf("key %c %d", sym, down)
+	switch sym {
+	case 0xffe3:
+		f.events <- fmt.Sprintf("ctrl %d", down)
+	case 0xffe1:
+		f.events <- fmt.Sprintf("shift %d", down)
+	default:
+		f.events <- fmt.Sprintf("key %c %d", sym, down)
+	}
 	return nil
 }
 
@@ -354,5 +365,41 @@ func TestCurrentDesktopBalancedRelease(t *testing.T) {
 		return nil
 	}) != context.Canceled || released != 1 {
 		t.Fatal("failed gesture was not released")
+	}
+}
+
+func TestCurrentDesktopShortcutUnwindsOnFailure(t *testing.T) {
+	for _, failed := range []int{1, 2, 3} {
+		var events []int
+		err := currentDesktopShortcut(t.Context(), "ctrl+shift+z", func(ctx context.Context, sym uint32, down bool) error {
+			event := int(sym)
+			if !down {
+				if _, bounded := ctx.Deadline(); !bounded || ctx.Err() != nil {
+					t.Fatal("modifier release not bounded")
+				}
+				event = -event
+			}
+			events = append(events, event)
+			if len(events) == failed {
+				return context.Canceled
+			}
+			return nil
+		})
+		if err != context.Canceled || len(events) != 2*failed {
+			t.Fatal("missing releases", events)
+		}
+		for i := range failed {
+			if events[i] != -events[len(events)-1-i] {
+				t.Fatal("unexpected release order", events)
+			}
+		}
+	}
+	for _, invalid := range []string{"ctrl", "super", "ctrl+shift", "ctrl+alt+delete", "ctrl+a+z"} {
+		if currentDesktopShortcut(t.Context(), invalid, func(context.Context, uint32, bool) error {
+			t.Fatal("sent partial shortcut", invalid)
+			return nil
+		}) == nil {
+			t.Fatal("invalid shortcut accepted")
+		}
 	}
 }

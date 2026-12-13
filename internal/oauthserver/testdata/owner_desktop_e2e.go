@@ -243,7 +243,8 @@ func exercisePrivateDisplay(t *testing.T, mode string) {
 	if mode == "stop" || mode == "logout" {
 		expected := []string{"pointer 800 500", "button 1", "button 0", "key a 1", "key a 0"}
 		if host && mode == "stop" {
-			expected = append(expected, "pointer 800 500", "wheel 1", "pointer 800 500", "button 1", "pointer 825 512", "pointer 850 525", "pointer 875 538", "pointer 900 550", "button 0")
+			expected = append(expected, "pointer 800 500", "right 1", "right 0", "ctrl 1", "key a 1", "key a 0", "ctrl 0",
+				"ctrl 1", "shift 1", "key z 1", "key z 0", "shift 0", "ctrl 0", "pointer 800 500", "wheel 1", "pointer 800 500", "button 1", "pointer 825 512", "pointer 850 525", "pointer 875 538", "pointer 900 550", "button 0")
 		}
 		for _, want := range expected {
 			select {

@@ -19,6 +19,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"github.com/ifloppy/chat-with-cli/internal/ownerdesktop"
+	"github.com/ifloppy/chat-with-cli/internal/protocol"
 	"golang.org/x/sys/unix"
 )
 
@@ -288,7 +289,7 @@ func (d *currentDesktop) Input(parent context.Context, in currentDesktopInput) e
 	p := d.p
 	var err error
 	switch in.Op {
-	case "click", "move", "wheelUp", "wheelDown", "drag":
+	case "click", "right", "move", "wheelUp", "wheelDown", "drag":
 		onScreen := func(x, y int) bool { return x >= 0 && y >= 0 && x < d.width && y < d.height }
 		if !onScreen(in.X, in.Y) || (in.Op == "drag" && !onScreen(in.X2, in.Y2)) {
 			return errCurrentDesktop
@@ -307,8 +308,12 @@ func (d *currentDesktop) Input(parent context.Context, in currentDesktopInput) e
 				delta = -1
 			}
 			err = p.notify(ctx, "NotifyPointerAxisDiscrete", p.session, emptyPortalOptions(), uint32(0), delta)
-		case "click", "drag":
-			button, _ := portalButtonCode("left")
+		case "click", "right", "drag":
+			buttonName := "left"
+			if in.Op == "right" {
+				buttonName = "right"
+			}
+			button, _ := portalButtonCode(buttonName)
 			err = balancedDesktopInput(func() error {
 				if e := p.notify(ctx, "NotifyPointerButton", p.session, emptyPortalOptions(), button, uint32(1)); e != nil {
 					return e
@@ -325,6 +330,8 @@ func (d *currentDesktop) Input(parent context.Context, in currentDesktopInput) e
 				return p.notify(release, "NotifyPointerButton", p.session, emptyPortalOptions(), button, uint32(0))
 			})
 		}
+	case "shortcut":
+		err = currentDesktopShortcut(ctx, in.Key, p.keysym)
 	case "key":
 		var sym uint32
 		switch in.Key {
@@ -346,6 +353,39 @@ func (d *currentDesktop) Input(parent context.Context, in currentDesktopInput) e
 		return errCurrentDesktop
 	}
 	return nil
+}
+
+// A chord is atomic from the browser's perspective. Resolve everything
+// before pressing any key, then unwind attempted presses in reverse order
+// even on cancellation or a failed modifier acknowledgement.
+func currentDesktopShortcut(ctx context.Context, key string, emit func(context.Context, uint32, bool) error) error {
+	if !protocol.ValidDesktopShortcut(key) {
+		return errCurrentDesktop
+	}
+	var syms []uint32
+	for _, name := range strings.Split(key, "+") {
+		sym, ok := namedKeysym(name)
+		if !ok {
+			return errCurrentDesktop
+		}
+		syms = append(syms, sym)
+	}
+	var stroke func(int) error
+	stroke = func(i int) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return balancedDesktopInput(func() error {
+			if err := emit(ctx, syms[i], true); err != nil {
+				return err
+			}
+			if i+1 < len(syms) {
+				return stroke(i + 1)
+			}
+			return nil
+		}, func(release context.Context) error { return emit(release, syms[i], false) })
+	}
+	return stroke(0)
 }
 
 // Never expose a separate "down" request. If cancellation races an uncertain

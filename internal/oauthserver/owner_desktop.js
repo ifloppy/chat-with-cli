@@ -70,7 +70,7 @@
         screen.hidden = false;
         receipt = next;
         status.textContent = "正在控制当前桌面";
-        hint.textContent = (password ? "左键点击、短拖动、滚轮和单键输入。" : "点击画面后可输入单个按键。") +
+        hint.textContent = (password ? "支持左右键、短拖、滚轮、单键及常用 Ctrl 编辑键。复制粘贴只使用设备剪贴板。" : "点击画面后可输入单个按键。") +
           "按 Esc、离开此页或切换标签页会结束控制。";
       } finally {
         image.close();
@@ -122,11 +122,12 @@
     });
   } else {
     // The device sees only a complete gesture. Never send a held key or button.
+    screen.addEventListener("contextmenu", event => event.preventDefault());
     screen.addEventListener("pointerdown", event => {
       const p = point(event);
-      if (p && event.isPrimary && event.button === 0) {
+      if (p && event.isPrimary && (event.button === 0 || event.button === 2)) {
         screen.focus();
-        gesture = {p, id:event.pointerId, at:performance.now()};
+        gesture = {p, button:event.button, id:event.pointerId, at:performance.now()};
         screen.setPointerCapture(event.pointerId);
       }
     });
@@ -135,10 +136,11 @@
       const start = gesture;
       gesture = null;
       const p = point(event);
-      if (!p || !start || start.id !== event.pointerId || performance.now() - start.at > 950) return;
+      if (!p || !start || start.button !== event.button || start.id !== event.pointerId || performance.now() - start.at > 950) return;
       if (Math.hypot(p.x - start.p.x, p.y - start.p.y) > 4) {
+        if (start.button !== 0) return;
         input({op:"drag", ...start.p, x2:p.x, y2:p.y});
-      } else input({op:"click", ...p});
+      } else input({op:start.button === 2 ? "right" : "click", ...p});
     });
     let lastWheel = -Infinity;
     screen.addEventListener("wheel", event => {
@@ -151,11 +153,20 @@
     }, {passive:false});
   }
   screen.addEventListener("keydown", event => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.repeat) return;
+    if (event.altKey || event.metaKey || event.isComposing || event.repeat) return;
     const named = {Backspace: "BackSpace", ArrowLeft: "Left", ArrowRight: "Right", ArrowDown: "Down",
       ArrowUp: "Up", Enter: "Enter", Delete: "Delete", Home: "Home", End: "End"};
     const key = Array.from(event.key).length === 1 ? event.key : named[event.key];
     if (typeof key !== "string") return;
+    if (password && (event.ctrlKey || event.shiftKey)) {
+      const shortcut = (event.ctrlKey ? "ctrl+" : "") + (event.shiftKey ? "shift+" : "") + key.toLowerCase();
+      if (/^(?:ctrl\+(?:[acvxyzsf]|left|right|home|end|shift\+[cvz])|shift\+(?:left|right|up|down|home|end))$/.test(shortcut)) {
+        event.preventDefault();
+        input({op:"shortcut", key:shortcut});
+        return;
+      }
+    }
+    if (event.ctrlKey) return;
     event.preventDefault();
     input({op: "key", key});
   });

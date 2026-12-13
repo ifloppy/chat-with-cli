@@ -68,11 +68,13 @@ func (f DesktopFrame) Valid() bool {
 		return false
 	}
 	switch f.Event {
-	case "click", "move", "wheelUp", "wheelDown", "drag":
-		if (f.Event == "wheelUp" || f.Event == "wheelDown" || f.Event == "drag") && c.Purpose != HostDesktopMethod {
+	case "click", "right", "move", "wheelUp", "wheelDown", "drag":
+		if (f.Event == "right" || f.Event == "wheelUp" || f.Event == "wheelDown" || f.Event == "drag") && c.Purpose != HostDesktopMethod {
 			return false
 		}
 		return f.Key == "" && f.X >= 0 && f.Y >= 0 && f.X < 1280 && f.Y < 800 && f.X2 >= 0 && f.Y2 >= 0 && f.X2 < 1280 && f.Y2 < 800
+	case "shortcut":
+		return c.Purpose == HostDesktopMethod && f.X == 0 && f.Y == 0 && ValidDesktopShortcut(f.Key)
 	case "key":
 		if f.X != 0 || f.Y != 0 {
 			return false
@@ -83,6 +85,19 @@ func (f DesktopFrame) Valid() bool {
 		}
 		r, n := utf8.DecodeRuneInString(f.Key)
 		return n == len(f.Key) && r != utf8.RuneError && unicode.IsPrint(r)
+	}
+	return false
+}
+
+// Fixed complete shortcuts only. Never transport raw key state or an
+// arbitrary modifier list. System shortcuts are intentionally excluded.
+func ValidDesktopShortcut(key string) bool {
+	switch key {
+	case "ctrl+a", "ctrl+c", "ctrl+v", "ctrl+x", "ctrl+z", "ctrl+y", "ctrl+s", "ctrl+f",
+		"ctrl+shift+c", "ctrl+shift+v", "ctrl+shift+z",
+		"ctrl+left", "ctrl+right", "ctrl+home", "ctrl+end",
+		"shift+left", "shift+right", "shift+up", "shift+down", "shift+home", "shift+end":
+		return true
 	}
 	return false
 }

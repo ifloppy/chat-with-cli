@@ -117,6 +117,14 @@ async function run() {
         assert.equal(await page.evaluate(async ()=>(await fetch("/fixture/check-exclusive",{credentials:"omit"})).status),204);
       }
       if (host && mode === "stop") {
+        const right=page.waitForResponse(r=>r.url().endsWith("/input"));
+        await screen.click({button:"right"});
+        assert.equal((await right).status(),204);
+        for (const keys of ["Control+a","Control+Shift+z"]) {
+          const chord=page.waitForResponse(r=>r.url().endsWith("/input"));
+          await page.keyboard.press(keys);
+          assert.equal((await chord).status(),204);
+        }
         const box = await screen.boundingBox();
         await page.mouse.move(box.x + box.width/2, box.y + box.height/2);
         const wheel=page.waitForResponse(r=>r.url().endsWith("/input"));

@@ -213,9 +213,9 @@ func (h *ownerDesktop) action(w http.ResponseWriter, r *http.Request, op protoco
 	case protocol.DesktopInput:
 		f.Receipt, f.Event = v.Get("frame"), v.Get("op")
 		switch {
-		case f.Event == "key" && len(v) == 3:
+		case (f.Event == "key" || f.Event == "shortcut") && len(v) == 3:
 			f.Key = v.Get("key")
-		case (f.Event == "click" || f.Event == "move" || f.Event == "wheelUp" || f.Event == "wheelDown") && len(v) == 4,
+		case (f.Event == "click" || f.Event == "right" || f.Event == "move" || f.Event == "wheelUp" || f.Event == "wheelDown") && len(v) == 4,
 			f.Event == "drag" && len(v) == 6:
 			x, ex := strconv.Atoi(v.Get("x"))
 			y, ey := strconv.Atoi(v.Get("y"))

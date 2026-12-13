@@ -101,6 +101,22 @@ func TestHostDesktopProtocolOnlyBalancedGestures(t *testing.T) {
 	if frame.Valid() {
 		t.Fatal("host gestures active on private socket")
 	}
+	for _, probe := range []protocol.DesktopFrame{
+		{Op: protocol.DesktopInput, Event: "right", Receipt: frame.Receipt, Scope: c},
+		{Op: protocol.DesktopInput, Event: "shortcut", Key: "ctrl+a", Receipt: frame.Receipt, Scope: c},
+	} {
+		if probe.Valid() {
+			t.Fatal("new input in private mode", probe.Event)
+		}
+		probe.Scope.Purpose = deviceidentity.HostDesktop
+		if !probe.Valid() {
+			t.Fatal("valid owner gesture rejected", probe.Event)
+		}
+		probe.Key = "ctrl+alt+delete"
+		if probe.Valid() {
+			t.Fatal("invalid gesture accepted", probe.Event)
+		}
+	}
 	frame.Scope.Purpose = deviceidentity.HostDesktop
 	if !frame.Valid() {
 		t.Fatal("balanced drag denied")
