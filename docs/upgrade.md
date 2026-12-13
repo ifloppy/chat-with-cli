@@ -4,19 +4,19 @@ Upgrade the Relay and Agent independently only after checking compatibility and 
 
 ## Binary update
 
-`chat-with-cli update` on Linux is review-only unless `--apply` is supplied. On native ARM64 Termux it downloads the Android release and applies the verified update by default (no root, compiler or systemd required):
+`cwc update` on Linux is review-only unless `--apply` is supplied. On native ARM64 Termux it downloads the Android release and applies the verified update by default (no root, compiler or systemd required):
 
 ```sh
-chat-with-cli update
-chat-with-cli update --check    # preview without downloads or writes
-chat-with-cli rollback --apply # restore previous binary
+cwc update
+cwc update --check    # preview without downloads or writes
+cwc rollback --apply # restore previous binary
 ```
 
 Linux:
 
 ```bash
-chat-with-cli update --version latest
-sudo chat-with-cli update --version latest --apply
+cwc update --version latest
+sudo cwc update --version latest --apply
 ```
 
 The apply path resolves a concrete release tag, downloads the Linux binary and
@@ -30,7 +30,7 @@ After replacing a Relay binary:
 
 1. Review the release notes and state-format migration notes.
 2. Restart exactly one Relay process when you choose to activate the update.
-3. Run `chat-with-cli doctor`.
+3. Run `cwc doctor`.
 4. Check `/health`, OAuth metadata, Agent connectivity, and authenticated
    `tools/list`.
 5. Refresh tools in MCP clients after descriptor changes.
@@ -40,8 +40,8 @@ After replacing a Relay binary:
 Preview and apply rollback separately:
 
 ```bash
-chat-with-cli rollback
-sudo chat-with-cli rollback --apply
+cwc rollback
+sudo cwc rollback --apply
 ```
 
 The backup checksum is verified before restoration. The command changes only

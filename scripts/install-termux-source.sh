@@ -19,6 +19,8 @@ esac
 need pkg
 need mktemp
 need mv
+need ln
+need readlink
 need install
 need sha256sum
 
@@ -38,6 +40,7 @@ need clang
 INSTALL_DIR="${CHAT_WITH_CLI_INSTALL_DIR:-$PREFIX/bin}"
 [ -d "$INSTALL_DIR" ] || fail "destination directory does not exist: $INSTALL_DIR"
 DEST="$INSTALL_DIR/chat-with-cli"
+COMMAND="$INSTALL_DIR/cwc"
 [ ! -L "$DEST" ] || fail "refusing to overwrite symlink: $DEST"
 [ ! -e "$DEST" ] || [ -f "$DEST" ] || fail "destination is not a regular file: $DEST"
 
@@ -67,8 +70,14 @@ GOTOOLCHAIN=local CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC=clang \
 NEW=$(mktemp "$INSTALL_DIR/.chat-with-cli.new.XXXXXXXX")
 install -m 0755 "$WORK/chat-with-cli" "$NEW"
 [ ! -L "$DEST" ] || fail "destination became a symlink: $DEST"
+if [ -L "$COMMAND" ]; then
+  [ "$(readlink "$COMMAND")" = chat-with-cli ] || fail "refusing to replace unrelated link: $COMMAND"
+else
+  [ ! -e "$COMMAND" ] || fail "command path already in use: $COMMAND"
+  ln -sT chat-with-cli "$COMMAND" || fail "could not create command link: $COMMAND"
+fi
 mv -f "$NEW" "$DEST"
 NEW=
-printf 'Installed %s from commit %s\n' "$DEST" "$COMMIT"
+printf 'Installed %s from commit %s (legacy command: chat-with-cli)\n' "$COMMAND" "$COMMIT"
 printf 'SHA256: %s\n' "$(sha256sum "$DEST" | awk '{print $1}')"
 printf 'Existing CWC configuration was left unchanged. Reconnect your agent to use the new binary.\n'

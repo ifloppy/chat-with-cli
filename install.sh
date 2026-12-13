@@ -4,7 +4,7 @@ set -eu
 REPO="${CHAT_WITH_CLI_REPO:-ifloppy/chat-with-cli}"
 VERSION="${CHAT_WITH_CLI_VERSION:-latest}"
 
-fail() { printf 'chat-with-cli installer: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'cwc installer: %s\n' "$*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || fail "required command not found: $1"; }
 
 need uname
@@ -43,15 +43,10 @@ need mktemp
 need install
 need mkdir
 need mv
-
-if [ "$VERSION" = latest ]; then
-  VERSION=$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=20" \
-    | sed -n 's/^[[:space:]]*"tag_name": "\([^"]*\)",.*/\1/p' | sed -n '1p')
-  [ -n "$VERSION" ] || fail 'could not resolve the latest GitHub release'
-fi
+need ln
+need readlink
 
 ASSET="chat-with-cli-$OS-$ARCH"
-BASE="https://github.com/$REPO/releases/download/$VERSION"
 TMP=$(mktemp -d)
 NEW=
 cleanup() {
@@ -61,25 +56,61 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
+download() {
+  curl -fsSL --retry 2 --connect-timeout 15 "$1" -o "$2"
+}
+
+if [ "$VERSION" = latest ]; then
+  download "https://api.github.com/repos/$REPO/releases?per_page=20" "$TMP/releases.json" ||
+    fail 'cannot reach the GitHub releases API; check your connection or set CHAT_WITH_CLI_VERSION=vX.Y.Z'
+  # The releases endpoint includes prereleases. Take the first tag, even
+  # when the response is minified or there is no comma after the value.
+  VERSION=$(awk 'match($0, /"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"/) {
+    tag = substr($0, RSTART, RLENGTH)
+    sub(/^[^:]*:[[:space:]]*"/, "", tag)
+    sub(/"$/, "", tag)
+    print tag
+    exit
+  }' "$TMP/releases.json")
+  case "$VERSION" in
+    ''|*[!A-Za-z0-9._+-]*) fail 'no usable release tag found; set CHAT_WITH_CLI_VERSION=vX.Y.Z to choose a version' ;;
+  esac
+fi
+
+BASE="https://github.com/$REPO/releases/download/$VERSION"
 printf 'Downloading chat-with-cli %s for %s/%s...\n' "$VERSION" "$OS" "$ARCH"
-if ! curl -fsSL "$BASE/$ASSET" -o "$TMP/$ASSET"; then
+if ! download "$BASE/$ASSET" "$TMP/$ASSET"; then
   fail "could not download $ASSET from $VERSION; check that the release publishes this platform"
 fi
-curl -fsSL "$BASE/SHA256SUMS" -o "$TMP/SHA256SUMS"
-EXPECTED=$(awk -v f="$ASSET" '$2 == f {print $1; exit}' "$TMP/SHA256SUMS")
-[ -n "$EXPECTED" ] || fail "$ASSET is missing from SHA256SUMS"
+download "$BASE/SHA256SUMS" "$TMP/SHA256SUMS" ||
+  fail "could not download SHA256SUMS for $VERSION; nothing was installed"
+EXPECTED=$(awk -v f="$ASSET" '
+  NF == 2 && ($2 == f || $2 == "*" f) { count++; hash = tolower($1) }
+  END { if (count == 1 && length(hash) == 64 && hash !~ /[^0-9a-f]/) print hash }
+' "$TMP/SHA256SUMS")
+[ -n "$EXPECTED" ] || fail "expected exactly one valid SHA-256 for $ASSET in SHA256SUMS"
 ACTUAL=$(sha256sum "$TMP/$ASSET" | awk '{print $1}')
 [ "$EXPECTED" = "$ACTUAL" ] || fail 'SHA-256 verification failed'
 
 mkdir -p "$INSTALL_DIR"
+# Keep a single update/rollback target for existing installations and services.
+# The relative command link follows every atomic replacement, including those
+# performed by older chat-with-cli updaters.
 DEST="$INSTALL_DIR/chat-with-cli"
+COMMAND="$INSTALL_DIR/cwc"
 [ ! -L "$DEST" ] || fail "refusing to replace symlink: $DEST"
 [ ! -e "$DEST" ] || [ -f "$DEST" ] || fail "destination is not a regular file: $DEST"
 NEW=$(mktemp "$INSTALL_DIR/.chat-with-cli.new.XXXXXXXX")
 install -m 0755 "$TMP/$ASSET" "$NEW"
+if [ -L "$COMMAND" ]; then
+  [ "$(readlink "$COMMAND")" = chat-with-cli ] || fail "refusing to replace unrelated link: $COMMAND"
+else
+  [ ! -e "$COMMAND" ] || fail "command path already in use: $COMMAND"
+  ln -sT chat-with-cli "$COMMAND" || fail "could not create command link: $COMMAND"
+fi
 mv -f "$NEW" "$DEST"
 NEW=
-printf 'Installed %s\nSHA256: %s\n' "$DEST" "$ACTUAL"
+printf 'Installed %s (legacy command: chat-with-cli)\nSHA256: %s\n' "$COMMAND" "$ACTUAL"
 case ":${PATH:-}:" in
   *":$INSTALL_DIR:"*) printf 'Executable is already on PATH.\n' ;;
   *)
@@ -108,18 +139,22 @@ case ":${PATH:-}:" in
           fi
         fi
       fi
-      printf 'For this shell now: export PATH="$PREFIX/bin:$PATH" (or open a new Termux session).\n'
+      printf 'Open a new Termux session to reload PATH. The command below works now.\n'
     else
-      printf 'Add %s to PATH if needed.\n' "$INSTALL_DIR"
+      printf '%s is not on PATH. The command below works without changing your shell settings.\n' "$INSTALL_DIR"
     fi
     ;;
 esac
-printf '\nIt defaults to the community Relay: https://chat-with-cli.iruanp.com\n'
-if [ "$OS" = android ]; then
-  printf 'Termux setup: mkdir -p "$HOME/projects" && chat-with-cli agent setup --device termux-phone --root "$HOME/projects" --profile read-only\n'
-  printf 'Then authorize and connect: chat-with-cli connect --manual-oauth\n'
-  printf 'Android does not provide the Linux systemd or desktop Computer Use backends.\n'
+# Don't point at a stale install earlier on PATH. Quote the actual destination
+# for a copy/paste launch even with spaces or apostrophes in the directory.
+if [ "$(command -v cwc || :)" = "$COMMAND" ]; then
+  LAUNCH=cwc
 else
-  printf 'Interactive terminal hub: chat-with-cli ui\n'
-  printf 'Nothing was started automatically. You can also run: chat-with-cli agent setup\n'
+  LAUNCH="'$(printf '%s' "$COMMAND" | sed "s/'/'\\\\''/g")'"
+fi
+printf '\nNothing was started automatically. Open the control center:\n  %s\n' "$LAUNCH"
+printf 'On Dashboard, press Enter to set up, then Enter to start the Agent.\n'
+if [ "$OS" = android ]; then
+  printf 'In Termux, keep read-only access and use m for manual sign-in and startup.\n'
+  printf 'Android does not provide the Linux systemd or desktop Computer Use backends.\n'
 fi

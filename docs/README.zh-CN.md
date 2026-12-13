@@ -8,10 +8,16 @@
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ifloppy/chat-with-cli/main/install.sh | sh
-chat-with-cli ui
 ```
 
-安装后的交互式终端中心默认使用社区公共 Relay：
+运行安装器最后给出的启动命令（通常为 `cwc`，不在 PATH 时会给出完整路径）。
+在 Dashboard 按 **Enter** 配置工作站；保存后再按 **Enter** 登录并启动后台 Agent。
+若浏览器未自动打开，按 `m` 可改为手动登录并启动。已有 Agent 运行时，Enter 只打开日志。
+按 `o` 直接修改设置，`q` 只退出界面，不会断开 Agent。
+
+旧命令 `chat-with-cli` 继续可用。旧版用户重新运行一次安装脚本即可增加 `cwc`，不必重配设备。
+
+交互式终端中心默认使用社区公共 Relay：
 `https://chat-with-cli.iruanp.com`。首次提示时可以改成自己的私有 Relay，也可以在命令中传入
 `--relay https://your-relay.example`。安装脚本通过 `SHA256SUMS` 校验二进制，默认安装到
 `~/.local/bin`，不会自动启动服务。
@@ -19,13 +25,13 @@ chat-with-cli ui
 脚本化设置：
 
 ```bash
-chat-with-cli agent setup \
+cwc agent setup \
   --relay https://chat-with-cli.iruanp.com \
   --root "$HOME/project" \
   --profile read-only \
   --install-systemd
-chat-with-cli connect
-chat-with-cli doctor
+cwc connect
+cwc doctor
 ```
 
 请先检查生成的 systemd 用户服务，确认 OAuth 和权限后再启动：
@@ -74,8 +80,8 @@ Relay 不能替工作站授予能力；本地 profile 和前台审批模式才�
 Relay 和 `relay setup` 都提供相关选项：
 
 ```bash
-chat-with-cli relay --help
-chat-with-cli relay setup --help
+cwc relay --help
+cwc relay setup --help
 ```
 
 非敏感的公开配置也可以从 `/api/monetization/config` 获取，供伴侣应用读取；该接口不会签发 entitlement，也不会暴露验证密钥。

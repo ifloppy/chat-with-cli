@@ -1,4 +1,6 @@
 /chat-with-cli
+/cwc
+/cwc.exe
 /dist/
 /.codegraph-cache/
 /web/node_modules/

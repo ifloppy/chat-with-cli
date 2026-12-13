@@ -1,5 +1,8 @@
 # Compatibility and safe upgrades
 
+New installations expose `cwc` and keep `chat-with-cli` for existing scripts.
+The old executable path below is intentional when testing pre-rename artifacts.
+
 Current protocol remains backwards compatible with `v0.1.0-alpha.5`. The
 Agent's `agent_hello` report has an optional feature list. The Relay treats a
 missing `mcp_gateway_v1` as **unsupported** rather than guessing based on
@@ -71,7 +74,7 @@ to the login session. The built-in `update` (verified GitHub release) and
 
 ## TUI entry points
 
-- `chat-with-cli ui`: inspect Dashboard, MCP and journal.
+- `cwc`: inspect Dashboard, MCP and journal.
 - `o`: open existing interactive setup in a temporarily suspended TUI.
 - `c`: launch an Agent as a systemd user service in the background without
   leaving TUI; if an existing user service is installed, start it instead.

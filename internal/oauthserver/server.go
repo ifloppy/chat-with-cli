@@ -236,6 +236,7 @@ type Server struct {
 	cfg                             Config
 	base                            *url.URL
 	mu                              sync.Mutex
+	workbenchEnabled                bool
 	clients                         map[string]Client
 	access                          map[string]tokenRecord
 	refresh                         map[string]tokenRecord
@@ -299,6 +300,7 @@ type Server struct {
 }
 
 type DeviceStatus struct {
+	ConnectionID string `json:"-"`
 	Device       string
 	Online       bool
 	ConnectedAt  time.Time

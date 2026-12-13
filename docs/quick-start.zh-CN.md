@@ -4,20 +4,21 @@
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ifloppy/chat-with-cli/main/install.sh | sh
-chat-with-cli ui
 ```
+
+运行安装器给出的命令（通常为 `cwc`）。如果还未加入 PATH，直接复制末尾的完整路径即可。
 
 如果使用自建 Relay，在交互式设置中输入它的 HTTPS 地址；如果直接使用命令，传入
 `--relay`。不传时默认 Relay 是 `https://chat-with-cli.iruanp.com`。
 
 ## 2. 连接这台工作站
 
-在交互界面直接选择 **Connect this workstation**。首次使用时，它会在同一条流程中完成本机配置，然后在需要时打开 OAuth 并建立 Agent 连接；不需要先“Setup”再回主菜单点“Connect”。需要修改已有 root/profile 等设置时，使用 **Workstation settings**。**Account** 菜单会显示 OAuth 状态，并提供 Login / Logout。
+在 Dashboard 按 **Enter** 设置工作站，保存后再按 **Enter** 登录并启动后台 Agent。没有浏览器时，按 `m` 改用手动登录并启动。按 `o` 修改设置，`q` 只退出界面。旧命令 `chat-with-cli` 仍然有效。
 
 也可以继续使用等价的命令行方式：
 
 ```bash
-chat-with-cli agent setup \
+cwc agent setup \
   --relay https://chat-with-cli.iruanp.com \
   --root "$HOME/project" \
   --profile read-only \
@@ -29,19 +30,19 @@ chat-with-cli agent setup \
 ## 3. OAuth 与连接
 
 ```bash
-chat-with-cli connect
+cwc connect
 ```
 
-缺少、过期或被 Relay 拒绝的凭据会自动触发 OAuth；远端撤销了仍未过期的本地 token 时也不会再无限重试旧 token。显式 `chat-with-cli login` 会强制重新走浏览器 OAuth，`chat-with-cli logout` 会撤销当前工作站的 token family 并仅删除这台设备的本地凭据。若设备 identity 已被永久 Revoke，交互式 Connect 会保留旧 revoked key、生成新的 Ed25519 identity/immutable ID、更新配置后再进入 OAuth。
+缺少、过期或被 Relay 拒绝的凭据会自动触发 OAuth；远端撤销了仍未过期的本地 token 时也不会再无限重试旧 token。显式 `cwc login` 会强制重新走浏览器 OAuth，`cwc logout` 会撤销当前工作站的 token family 并仅删除这台设备的本地凭据。若设备 identity 已被永久 Revoke，交互式 Connect 会保留旧 revoked key、生成新的 Ed25519 identity/immutable ID、更新配置后再进入 OAuth。
 
-纯 SSH/无头 Linux 主机也可以完成 OAuth：当没有 `DISPLAY` 和 `WAYLAND_DISPLAY` 时，CLI 会自动切换为手动模式；也可以用 `chat-with-cli connect --manual-oauth` 或 `chat-with-cli login --manual-oauth` 强制进入。CLI 只向当前 TTY 显示一次授权 URL，你可以在任意设备浏览器里打开并完成登录。最终跳到 `http://127.0.0.1:<port>/callback?...` 时，如果浏览器显示 localhost 无法连接属于正常现象；复制地址栏里的完整最终 URL，粘贴回 CLI 即可继续 PKCE 换取 token。CLI 会严格校验 callback 的 host、port、path、state 和单一 code。
+纯 SSH/无头 Linux 主机也可以完成 OAuth：当没有 `DISPLAY` 和 `WAYLAND_DISPLAY` 时，CLI 会自动切换为手动模式；也可以用 `cwc connect --manual-oauth` 或 `cwc login --manual-oauth` 强制进入。CLI 只向当前 TTY 显示一次授权 URL，你可以在任意设备浏览器里打开并完成登录。最终跳到 `http://127.0.0.1:<port>/callback?...` 时，如果浏览器显示 localhost 无法连接属于正常现象；复制地址栏里的完整最终 URL，粘贴回 CLI 即可继续 PKCE 换取 token。CLI 会严格校验 callback 的 host、port、path、state 和单一 code。
 
 前台连接时可以选择每次请求审批、当前进程全部允许，或仅使用配置文件中的权限。需要后台运行前，请先审阅生成的 unit：
 
 前台 `connect`/`agent` 启动时会打印完整的 34 项 MCP 工具清单和本地能力摘要；每次入站工具调用会以两行显示：第一行是工具名、风险类别和说明，第二行是经过脱敏/截断的参数摘要，例如文件路径、搜索 pattern/query、任务 ID、工作目录和 shell command。文件内容、patch 的 old/new text、终端/UI 输入、环境变量值以及结果不会原样打印；疑似 secret/token/password 等字段会显示为 `<redacted>`。即使选择“全部允许”（`--approval-mode=allow-all`）也不会关闭这条本地审计输出。
 
 ```bash
-chat-with-cli doctor
+cwc doctor
 systemctl --user daemon-reload
 systemctl --user enable --now chat-with-cli-agent.service
 ```

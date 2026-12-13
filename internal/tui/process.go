@@ -8,6 +8,11 @@ import (
 	"strings"
 )
 
+// Linux may report the invoked link name or the resolved executable.
+func isClientName(name string) bool {
+	return name == "cwc" || name == "chat-with-cli"
+}
+
 // otherAgentProcessPresent finds local foreground Agent processes without
 // confusing other open TUI windows with an Agent. This is not a network check.
 func otherAgentProcessPresent() bool {
@@ -29,11 +34,11 @@ func otherAgentProcessPresent() bool {
 			continue
 		}
 		parts := strings.Split(string(raw), "\x00")
-		if filepath.Base(parts[0]) != "chat-with-cli" {
+		if !isClientName(filepath.Base(parts[0])) {
 			continue
 		}
 		comm, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "comm"))
-		if err != nil || strings.TrimSpace(string(comm)) != "chat-with-cli" {
+		if err != nil || !isClientName(strings.TrimSpace(string(comm))) {
 			continue
 		}
 		if len(parts) > 1 && (parts[1] == "agent" || parts[1] == "connect") {

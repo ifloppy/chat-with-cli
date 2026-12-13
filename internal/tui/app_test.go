@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/ifloppy/chat-with-cli/internal/config"
 	"github.com/ifloppy/chat-with-cli/internal/mcpgateway"
 )
 
@@ -83,5 +84,58 @@ func TestServiceStartRequiresConfirmation(t *testing.T) {
 	_, cmd = m.Update(tea.KeyPressMsg(tea.Key{Code: 'n', Text: "n"}))
 	if cmd != nil || m.confirmServiceStart {
 		t.Fatal("start cancellation failed")
+	}
+}
+
+func TestDashboardOffersOneNextStepAndDoesNotAutostart(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	m := New("")
+	if m.configPath != filepath.Join(dir, "chat-with-cli", "config.toml") {
+		t.Fatal("dashboard and CLI must use the same config")
+	}
+	enter := tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter})
+	if _, cmd := m.Update(enter); cmd != nil {
+		t.Fatal("must wait for a workstation snapshot")
+	}
+	m.Update(snapshotMsg{})
+	if key, _ := m.dashboardAction(); key != "o" {
+		t.Fatal("unconfigured dashboard should open setup")
+	}
+	if _, cmd := m.Update(enter); cmd == nil || m.startingAgent {
+		t.Fatal("setup must not directly start a connection")
+	}
+	m.Update(commandDoneMsg{action: "Workstation setup"})
+	m.Update(snapshotMsg{config: config.Values{"agent.identity": "test-key"}})
+	if key, _ := m.dashboardAction(); key != "c" || m.startingAgent {
+		t.Fatal("saved settings should require a separate, explicit start")
+	}
+	if _, cmd := m.Update(enter); cmd == nil || !m.startingAgent {
+		t.Fatal("configured workstation should request authorization")
+	}
+	if _, cmd := m.Update(enter); cmd != nil {
+		t.Fatal("Enter should not queue a duplicate launch")
+	}
+	m.Update(managedAuthorizationMsg{err: os.ErrPermission})
+	if m.startingAgent || !strings.Contains(m.notice, "Manual") {
+		t.Fatal("failed authorization must offer manual retry")
+	}
+	if _, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: 'm', Text: "m"})); cmd == nil || !m.startingAgent {
+		t.Fatal("manual retry was not available")
+	}
+	m.Update(commandDoneMsg{action: "Managed Agent start"})
+	m.Update(snapshotMsg{service: "running (systemd user)"})
+	if _, cmd := m.Update(enter); cmd != nil || m.page != 2 || m.startingAgent {
+		t.Fatal("Enter when active must show logs rather than reconnect")
+	}
+}
+
+func TestClientProcessNames(t *testing.T) {
+	for name, wanted := range map[string]bool{
+		"cwc": true, "chat-with-cli": true, "cwc-editor": false, "not-cwc": false,
+	} {
+		if isClientName(name) != wanted {
+			t.Errorf("unexpected process match for %q", name)
+		}
 	}
 }

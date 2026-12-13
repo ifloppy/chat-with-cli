@@ -29,7 +29,9 @@ jobs:
             mkdir -p "build/$arch"
             CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags='-s -w' -o "build/$arch/chat-with-cli" ./cmd/chat-with-cli
             cp "build/$arch/chat-with-cli" "dist/chat-with-cli-linux-$arch"
-            tar -C "build/$arch" -czf "dist/chat-with-cli_${GITHUB_REF_NAME}_linux_${arch}.tar.gz" chat-with-cli
+            # Keep raw asset names stable for older installers and updaters.
+            ln -s chat-with-cli "build/$arch/cwc"
+            tar -C "build/$arch" -czf "dist/chat-with-cli_${GITHUB_REF_NAME}_linux_${arch}.tar.gz" cwc chat-with-cli
           done
       - name: Build Windows AMD64 binary
         run: CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o dist/chat-with-cli-windows-amd64.exe ./cmd/chat-with-cli

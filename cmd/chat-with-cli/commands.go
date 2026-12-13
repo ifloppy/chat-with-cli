@@ -34,7 +34,7 @@ func runInteractiveUI(args []string) error {
 	}
 	tty, err := openLocalTTY()
 	if err != nil {
-		return errors.New("interactive UI requires a local terminal; use `chat-with-cli ui` from a TTY or run a subcommand directly")
+		return errors.New("interactive UI requires a local terminal; use `cwc` from a TTY or run a subcommand directly")
 	}
 	defer tty.Close()
 	reader := bufio.NewReader(tty)
@@ -93,7 +93,9 @@ func uiPrompt(reader *bufio.Reader, writer io.Writer, label, defaultValue string
 		fmt.Fprintf(writer, "  %s: ", label)
 	}
 	line, err := reader.ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
+	// Enter accepts a default. A closed terminal must not accept one, or
+	// an abandoned setup/menu could keep retrying and applying defaults.
+	if err != nil && (!errors.Is(err, io.EOF) || len(line) == 0) {
 		return "", err
 	}
 	line = strings.TrimSpace(line)
@@ -575,6 +577,39 @@ func interactiveAgentSetup(reader *bufio.Reader, writer io.Writer) error {
 	return interactiveAgentSetupAt(reader, writer, oauthclient.DefaultConfigPath())
 }
 
+// Check the suggested directory before asking about permissions. A fresh
+// home may not have a project directory yet; never create one implicitly.
+func promptWorkspaceRoot(reader *bufio.Reader, writer io.Writer, suggested string) (string, error) {
+	for {
+		root, err := uiPrompt(reader, writer, "Workspace root", suggested)
+		if err != nil {
+			return "", err
+		}
+		if _, err := normalizeExistingDirectory(root); err == nil {
+			return root, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(writer, "  Cannot use this workspace: %v\n", err)
+			continue
+		}
+		path, err := normalizeUserPath(root)
+		if err != nil {
+			return "", err
+		}
+		create, err := uiPrompt(reader, writer, "Create "+path+"? (y/N)", "n")
+		if err != nil {
+			return "", err
+		}
+		if strings.EqualFold(create, "y") || strings.EqualFold(create, "yes") {
+			if err := os.MkdirAll(path, 0o700); err == nil {
+				return root, nil
+			} else {
+				fmt.Fprintf(writer, "  Cannot create workspace: %v\n", err)
+			}
+		}
+		fmt.Fprintln(writer, "  Choose an existing directory or press Ctrl+C to cancel.")
+	}
+}
+
 func interactiveAgentSetupAt(reader *bufio.Reader, writer io.Writer, configPath string) error {
 	values, err := config.LoadOptional(configPath)
 	if err != nil {
@@ -600,13 +635,20 @@ func interactiveAgentSetupAt(reader *bufio.Reader, writer io.Writer, configPath 
 	if err != nil {
 		return err
 	}
-	root, err := uiPrompt(reader, writer, "Workspace root", rootDefault)
+	root, err := promptWorkspaceRoot(reader, writer, rootDefault)
 	if err != nil {
 		return err
 	}
-	device, err := uiPrompt(reader, writer, "Device name", deviceDefault)
-	if err != nil {
-		return err
+	var device string
+	for {
+		device, err = uiPrompt(reader, writer, "Device name", deviceDefault)
+		if err != nil {
+			return err
+		}
+		if protocol.ValidDeviceName(device) {
+			break
+		}
+		fmt.Fprintln(writer, "  Use 1-128 ASCII letters, digits, dot, underscore or hyphen.")
 	}
 	profile, capabilityFlags, err := promptCapabilityProfile(reader, writer, profileDefault, values)
 	if err != nil {
@@ -642,7 +684,7 @@ func interactiveAgentSetupAt(reader *bufio.Reader, writer io.Writer, configPath 
 			case "f", "full":
 				sandbox = "none"
 			case "n", "narrow":
-				root, err = uiPrompt(reader, writer, "Workspace root", recommendedWorkspaceRoot())
+				root, err = promptWorkspaceRoot(reader, writer, recommendedWorkspaceRoot())
 				if err != nil {
 					return err
 				}
@@ -732,7 +774,7 @@ func runAgentSetup(args []string) error {
 	killSwitchPath := fs.String("kill-switch-file", "", "local emergency kill-switch file")
 	maxActiveTasks := fs.Int("max-active-tasks", 32, "maximum concurrent PTY tasks")
 	installSystemd := fs.Bool("install-systemd", false, "write a systemd user unit; never enables or starts it")
-	binaryPath := fs.String("binary", "", "chat-with-cli binary path for the generated systemd unit; defaults to the currently running executable")
+	binaryPath := fs.String("binary", "", "cwc binary path for the generated systemd unit; defaults to the currently running executable")
 	unitPath := fs.String("unit", "", "systemd user unit path")
 	force := fs.Bool("force", false, "replace an existing config/unit after symlink checks")
 	interactive := fs.Bool("interactive", false, "edit or resume workstation settings interactively without replacing the device identity")
@@ -748,7 +790,18 @@ func runAgentSetup(args []string) error {
 			return errors.New("interactive setup requires a local terminal")
 		}
 		defer tty.Close()
-		return interactiveAgentSetupAt(bufio.NewReader(tty), tty, *configPath)
+		reader := bufio.NewReader(tty)
+		for {
+			err := interactiveAgentSetupAt(reader, tty, *configPath)
+			if err == nil || errors.Is(err, io.EOF) {
+				return err
+			}
+			fmt.Fprintf(tty, "\nSetup failed: %v\n", err)
+			retry, promptErr := uiPrompt(reader, tty, "Retry setup? (y/N)", "n")
+			if promptErr != nil || (!strings.EqualFold(retry, "y") && !strings.EqualFold(retry, "yes")) {
+				return err
+			}
+		}
 	}
 	if *installSystemd && runtime.GOOS != "linux" {
 		return errors.New("--install-systemd is supported on Linux only")
@@ -928,7 +981,7 @@ func runAgentSetup(args []string) error {
 			fmt.Fprintln(os.Stderr, "WARNING: this root exposes a broad filesystem area. Prefer a dedicated workspace directory unless broad read access is intentional.")
 		}
 	}
-	fmt.Printf("\nNext step:\n  Connect this workstation (OAuth opens automatically when needed):\n     chat-with-cli connect --config %s\n", *configPath)
+	fmt.Printf("\nNext step:\n  Connect this workstation (OAuth opens automatically when needed):\n     cwc connect --config %s\n", *configPath)
 	if *installSystemd {
 		if *unitPath == "" {
 			*unitPath = filepath.Join(userConfigDir(), "systemd", "user", "chat-with-cli-agent.service")
@@ -940,7 +993,7 @@ func runAgentSetup(args []string) error {
 		if strings.TrimSpace(*binaryPath) == "" {
 			*binaryPath, err = os.Executable()
 			if err != nil {
-				return fmt.Errorf("resolve current chat-with-cli binary: %w", err)
+				return fmt.Errorf("resolve current cwc binary: %w", err)
 			}
 		}
 		*binaryPath, err = normalizeExistingFile(*binaryPath)
@@ -992,7 +1045,7 @@ WantedBy=default.target
 	} else {
 		fmt.Printf("  The interactive connect command runs in the foreground; Ctrl+C disconnects it.\n")
 	}
-	fmt.Println("\nRun `chat-with-cli doctor` after the Agent is connected. Setup never starts the Agent automatically.")
+	fmt.Println("\nRun `cwc doctor` after the Agent is connected. Setup never starts the Agent automatically.")
 	return nil
 }
 
@@ -1262,7 +1315,7 @@ func runRelaySetup(args []string) error {
 	fmt.Printf("Local listener: %s\nPublic origin: %s\n\n", *listen, *publicURL)
 	fmt.Println("Next steps:")
 	fmt.Printf("  1. Put Caddy/Nginx/your HTTPS proxy in front of %s.\n", *listen)
-	fmt.Printf("  2. Start the Relay: chat-with-cli relay --config %s\n", *configPath)
+	fmt.Printf("  2. Start the Relay: cwc relay --config %s\n", *configPath)
 	fmt.Printf("  3. Read the setup token locally, then open %s/setup in your browser.\n", *publicURL)
 	fmt.Printf("  4. After setup, sign in at %s/admin and review security controls before pairing a workstation.\n", *publicURL)
 	return nil
@@ -1300,6 +1353,25 @@ WantedBy=multi-user.target
 `, systemdQuote(binary), systemdQuote(configPath))
 }
 
+// Keep one stable executable for existing user units and rollback. Never
+// replace another project's cwc command, even if it is a dangling symlink.
+func relayCommandLink(destination string, apply bool) error {
+	link := filepath.Join(filepath.Dir(destination), "cwc")
+	if _, err := os.Lstat(link); errors.Is(err, os.ErrNotExist) {
+		if apply {
+			return os.Symlink(filepath.Base(destination), link)
+		}
+		return nil
+	} else if err != nil {
+		return err
+	}
+	target, err := os.Readlink(link)
+	if err != nil || target != filepath.Base(destination) {
+		return fmt.Errorf("command path already in use: %s", link)
+	}
+	return nil
+}
+
 func runRelayInstall(args []string) error {
 	fs := flag.NewFlagSet("relay install", flag.ContinueOnError)
 	version := fs.String("version", "latest", "GitHub release tag or latest")
@@ -1324,6 +1396,9 @@ func runRelayInstall(args []string) error {
 		return err
 	}
 	destination := filepath.Join(prefixPath, "bin", "chat-with-cli")
+	if err := relayCommandLink(destination, false); err != nil {
+		return err
+	}
 	backup := destination + ".previous"
 	if err := releaseinstall.Preflight(destination, backup); err != nil {
 		return err
@@ -1342,6 +1417,7 @@ func runRelayInstall(args []string) error {
 			return fmt.Errorf("systemd unit preflight: %w", err)
 		}
 	}
+	fmt.Printf("Command: %s\n", filepath.Join(prefixPath, "bin", "cwc"))
 	fmt.Printf("Release: %s\nRelease asset: %s\nDestination: %s\nRollback backup: %s\n", *version, asset, destination, backup)
 	if !*apply {
 		if strings.TrimSpace(*version) == "" || *version == "latest" {
@@ -1375,6 +1451,9 @@ func runRelayInstall(args []string) error {
 	if err := releaseinstall.Install(destination, backup, binary); err != nil {
 		return err
 	}
+	if err := relayCommandLink(destination, true); err != nil {
+		return fmt.Errorf("installed %s but could not add cwc command: %w", destination, err)
+	}
 	fmt.Printf("Installed %s (SHA256 %s).\n", destination, digest)
 	if *writeSystemd {
 		if err := writeTextFile(unit, relaySystemdUnit(destination, configFile), 0o644, *forceSystemd); err != nil {
@@ -1382,7 +1461,7 @@ func runRelayInstall(args []string) error {
 		}
 		fmt.Printf("Wrote %s. It was not enabled or started.\n", unit)
 	}
-	fmt.Println("Next: run `chat-with-cli relay setup`, review config/unit, then explicitly enable the service when ready.")
+	fmt.Println("Next: run `cwc relay setup`, review config/unit, then explicitly enable the service when ready.")
 	return nil
 }
 
@@ -1602,7 +1681,7 @@ func runDoctor(args []string) error {
 		if credentialErr != nil {
 			checks = append(checks, doctorCheck{Name: "saved Agent credential", Detail: ": " + credentialErr.Error()})
 		} else if !found {
-			checks = append(checks, doctorCheck{Name: "saved Agent credential", Skip: true, Detail: ": no saved credential for this device; run `chat-with-cli connect` and OAuth will open automatically"})
+			checks = append(checks, doctorCheck{Name: "saved Agent credential", Skip: true, Detail: ": no saved credential for this device; run `cwc connect` and OAuth will open automatically"})
 		} else if credential.AccessToken == "" || credential.ExpiresAt <= time.Now().Unix() {
 			checks = append(checks, doctorCheck{Name: "saved Agent credential", Detail: ": access token is missing or expired"})
 		} else {
@@ -1968,7 +2047,7 @@ func writeAgentConfigFile(path string, values map[string]any, force bool) error 
 			if existing.MatchesGenerated(values) {
 				return nil
 			}
-			return errors.New("workstation settings differ; run chat-with-cli agent setup --interactive to review and edit existing configuration")
+			return errors.New("workstation settings differ; run cwc agent setup --interactive to review and edit existing configuration")
 		}
 		if !errors.Is(err, os.ErrNotExist) {
 			return err

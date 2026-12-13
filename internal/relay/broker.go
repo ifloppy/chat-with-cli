@@ -38,6 +38,7 @@ const (
 )
 
 type peer struct {
+	connectionID   string
 	device         string
 	broker         *Broker
 	conn           *websocket.Conn
@@ -142,6 +143,23 @@ func (b *Broker) DeviceSupportsFeature(device, feature string) bool {
 }
 
 func (b *Broker) Call(ctx context.Context, device, method string, raw json.RawMessage) (json.RawMessage, error) {
+	if protocol.WorkbenchMethod(method).Valid() {
+		return nil, errors.New("workbench methods are not MCP tools")
+	}
+	return b.call(ctx, device, method, raw, "")
+}
+
+// WorkbenchCall is distinct from the MCP path. Require a live authenticated
+// peer, policy guard and the exact generation authorized by the browser grant.
+func (b *Broker) WorkbenchCall(ctx context.Context, device, connectionID string, method protocol.WorkbenchMethod, raw json.RawMessage) (json.RawMessage, error) {
+	if ctx == nil || connectionID == "" || !method.Valid() || !strings.HasPrefix(device, "id/") ||
+		len(raw) > protocol.MaxWorkbenchFrame+4096 || !json.Valid(raw) {
+		return nil, errors.New("invalid workbench request")
+	}
+	return b.call(ctx, device, string(method), raw, connectionID)
+}
+
+func (b *Broker) call(ctx context.Context, device, method string, raw json.RawMessage, connectionID string) (json.RawMessage, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -157,6 +175,12 @@ func (b *Broker) Call(ctx context.Context, device, method string, raw json.RawMe
 		return nil, errors.New("this Agent does not advertise MCP gateway support; upgrade the workstation Agent and refresh MCP tools")
 	}
 	var requiredFeature string
+	if connectionID != "" {
+		if connectionID != p.connectionID {
+			return nil, errors.New("workbench connection changed")
+		}
+		requiredFeature = method
+	}
 	switch method {
 	case "mcp_server_manage":
 		requiredFeature = "mcp_management_v1"
@@ -188,8 +212,11 @@ func (b *Broker) Call(ctx context.Context, device, method string, raw json.RawMe
 	}
 
 	b.authMu.RLock()
-	guard := b.callGuard
+	guard, authenticated := b.callGuard, b.authorizer != nil
 	b.authMu.RUnlock()
+	if connectionID != "" && (guard == nil || !authenticated) {
+		return nil, errors.New("workbench requires device authorization")
+	}
 	if guard != nil {
 		var finish func()
 		var err error
@@ -420,7 +447,7 @@ func (b *Broker) acceptAgent(w http.ResponseWriter, r *http.Request, device stri
 	}
 	conn.SetReadLimit(32 << 20)
 	now := time.Now()
-	p := &peer{device: device, broker: b, conn: conn, credentialHash: TokenFingerprint(bearerToken(r.Header.Get("Authorization"))), pending: make(map[string]chan protocol.Response), done: make(chan struct{}), connectedAt: now, lastSeen: now}
+	p := &peer{connectionID: protocol.NewID(), device: device, broker: b, conn: conn, credentialHash: TokenFingerprint(bearerToken(r.Header.Get("Authorization"))), pending: make(map[string]chan protocol.Response), done: make(chan struct{}), connectedAt: now, lastSeen: now}
 	if !b.peerAuthorized(p) {
 		_ = conn.Close(websocket.StatusPolicyViolation, "authorization revoked")
 		return
@@ -494,6 +521,7 @@ func (b *Broker) Devices() []string {
 }
 
 type DeviceStatus struct {
+	ConnectionID string `json:"-"`
 	Device       string
 	Online       bool
 	ConnectedAt  time.Time
@@ -509,7 +537,7 @@ func (b *Broker) DeviceStatuses() map[string]DeviceStatus {
 	for name, peer := range b.peers {
 		peer.stateMu.RLock()
 		peer.pendingMu.Lock()
-		statuses[name] = DeviceStatus{Device: name, Online: true, ConnectedAt: peer.connectedAt, LastSeen: peer.lastSeen, InFlight: len(peer.pending), Capabilities: peer.capabilities}
+		statuses[name] = DeviceStatus{ConnectionID: peer.connectionID, Device: name, Online: true, ConnectedAt: peer.connectedAt, LastSeen: peer.lastSeen, InFlight: len(peer.pending), Capabilities: peer.capabilities}
 		peer.pendingMu.Unlock()
 		peer.stateMu.RUnlock()
 	}

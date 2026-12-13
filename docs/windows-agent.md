@@ -15,6 +15,10 @@ Unzip the Windows AMD64 release package and double-click
 complete the one-time browser OAuth approval. The installer copies the binary
 into the current user's local application directory, preserves existing
 configuration and identity, and registers/starts a per-user logon task.
+Open a new PowerShell or Command Prompt window and type `cwc`. The small
+`cwc.cmd` launcher forwards arguments and exit status to the existing
+`chat-with-cli.exe` next to it, including after updates and rollbacks. This
+keeps existing tasks working without requiring administrator privileges.
 
 PowerShell alternatives (from the extracted directory):
 
@@ -29,7 +33,17 @@ the signed-in user and should be used only for explicitly trusted devices.
 The default is the configured read-write profile for new devices.
 Use `-Foreground` for interactive approvals, `-NoStart` for installation
 without registering/starting a task, `-ManualOAuth` for manual callback entry,
-and `-LoginAgain` to renew OAuth. Existing config is not overwritten. Re-running the installer offers Resume or Edit workstation settings, including after interrupted OAuth. OAuth failures offer retry/manual OAuth/settings. The installer adds its executable directory to the per-user PATH.
+and `-LoginAgain` to renew OAuth. The installer adds its executable directory to
+the per-user PATH. The first prompt comes **before** downloading or stopping
+the old Agent: Enter installs/resumes, M selects manual sign-in, E explicitly
+edits existing settings, and N cancels without changes.
+
+If setup fails, retry with R or correct settings with E without downloading
+again. If browser sign-in fails, choose M for manual callback or B to try the
+browser again. Enter at a failure prompt exits; rerun the installer to resume
+saved configuration. `-Yes` does not prompt for retries. Run
+`powershell -NoProfile -File .\scripts\test-install-windows.ps1` from a source
+checkout for offline tests of these prompts without installing anything.
 When an executable is not bundled, the script downloads a release containing
 Windows assets and verifies it against its SHA256SUMS. Use `-Binary` for a
 trusted local build, or `-Version` for a specific published tag.
@@ -44,20 +58,20 @@ power on a shut-down machine. Check the device's online status after setup.
 
 Build from Linux:
 ```sh
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o chat-with-cli.exe ./cmd/chat-with-cli
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o cwc.exe ./cmd/chat-with-cli
 ```
 
 On Windows, place the executable in a stable directory and use PowerShell:
 ```powershell
-.\chat-with-cli.exe agent setup --relay https://YOUR-RELAY --device studio-windows --root "$env:USERPROFILE" --profile read-write --exec-sandbox=none
-.\chat-with-cli.exe connect --approval-mode=ask
+.\cwc.exe agent setup --relay https://YOUR-RELAY --device studio-windows --root "$env:USERPROFILE" --profile read-write --exec-sandbox=none
+.\cwc.exe connect --approval-mode=ask
 ```
 Authenticate in the browser and verify the correct device. Configure the browser
 MCP from the same Windows user. For unattended use, after reviewing the
 permissions, stop the foreground process and run:
 ```powershell
-.\scripts\install-windows-agent-task.ps1 -Executable .\chat-with-cli.exe -ApprovalMode configured -WhatIf
-.\scripts\install-windows-agent-task.ps1 -Executable .\chat-with-cli.exe -ApprovalMode configured
+.\scripts\install-windows-agent-task.ps1 -Executable .\cwc.exe -ApprovalMode configured -WhatIf
+.\scripts\install-windows-agent-task.ps1 -Executable .\cwc.exe -ApprovalMode configured
 Start-ScheduledTask -TaskName 'Chat-With-CLI Agent'
 ```
 The task runs at user logon and restarts on failures. It does not enable

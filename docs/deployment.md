@@ -8,6 +8,7 @@ the production-shaped layout without enabling any service automatically.
 Use a dedicated unprivileged account, for example:
 
 ```text
+/usr/local/bin/cwc -> chat-with-cli
 /usr/local/bin/chat-with-cli
 /etc/chat-with-cli/config.toml       0600
 /var/lib/chat-with-cli/              0700
@@ -17,7 +18,7 @@ Use a dedicated unprivileged account, for example:
 Generate the config and setup token locally:
 
 ```bash
-sudo -u chat-with-cli chat-with-cli relay setup \
+sudo -u chat-with-cli cwc relay setup \
   --config /etc/chat-with-cli/config.toml \
   --state-dir /var/lib/chat-with-cli \
   --setup-token-file /var/lib/chat-with-cli/setup-token \
@@ -65,11 +66,11 @@ Terminate public traffic at Caddy/Nginx or another trusted proxy. See
 ## Workstation Agent
 
 ```bash
-chat-with-cli agent setup --relay https://cli.example.com \
+cwc agent setup --relay https://cli.example.com \
   --device workstation --profile read-only --install-systemd
-chat-with-cli login --relay https://cli.example.com \
+cwc login --relay https://cli.example.com \
   --device-id <id-from-agent-setup>
-chat-with-cli doctor --relay https://cli.example.com \
+cwc doctor --relay https://cli.example.com \
   --device-id <id-from-agent-setup>
 ```
 

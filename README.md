@@ -9,24 +9,30 @@ and OAuth-enabled Relay. It provides bounded filesystem access, durable PTY
 tasks, checkpoints, privacy-preserving audit metadata, and optional Linux
 Computer Use controls.
 
-> Status: early alpha (`v0.1.0-alpha.16`). Linux is the primary host; Termux Android arm64 installation is experimental.
+> Status: early alpha (`v0.1.0-alpha.17`). Linux is the primary host; Termux Android arm64 installation is experimental.
 > Review [SECURITY.md](SECURITY.md) before exposing a Relay publicly.
 
-Run `chat-with-cli` (or `chat-with-cli ui`) in a terminal for the
-full-screen Bubble Tea control center. It shows service status, the local MCP
-registry, live journal and tool audit logs, and configuration help. Press `l`
-for live logs (`g` switches runtime/audit sources) and `c` to start the Agent
-in a managed background user service without leaving the UI. Add/toggle/remove
-MCP entries in the TUI, or use `chat-with-cli mcp` commands from scripts.
-Quitting the TUI does **not** stop the Agent. Existing first-time setup and browser OAuth remain
-available via `chat-with-cli menu` or `chat-with-cli connect`. The default
-public Relay is `https://chat-with-cli.iruanp.com`.
+Run **`cwc`** in a terminal. On the dashboard, press **Enter** to set
+up this workstation, then **Enter** again to sign in and start its background
+Agent. If a browser cannot open, `m` starts with manual sign-in instead.
+When an Agent is already running, Enter opens logs. `o` edits settings and
+`q` closes the dashboard without stopping the Agent. The default public
+Relay is `https://chat-with-cli.iruanp.com`.
+
+The primary command is `cwc`. Existing `chat-with-cli` commands and service
+paths still work. If you have an older install, rerun the installer once to
+add the short command without migrating configuration or device identity.
 
 Downstream MCP gateway tools are now advertised on the Relay. Agent-side
 connections are opt-in through `~/.config/chat-with-cli/mcp.json`.
 See [MCP Gateway & TUI](docs/mcp-gateway.md) for setup, limitations and security,
 and [Compatibility and safe upgrades](docs/compatibility-upgrade.md) for mixed
 versions, local install previews, and checksum-verified rollback.
+
+The optional [Web workbench](docs/web-workbench-design.md) lets an invited
+browser user open a temporary isolated Linux terminal or a dedicated display.
+Both features default to off on the Relay and Agent. An existing MCP share
+does not enable either one.
 
 ## Five-minute quick start
 
@@ -36,35 +42,35 @@ Build and test locally:
 git clone https://github.com/ifloppy/chat-with-cli.git
 cd chat-with-cli
 go test ./...
-go build -o chat-with-cli ./cmd/chat-with-cli
+go build -o cwc ./cmd/chat-with-cli
 ```
 
 Run a read-only local MCP server. Filesystem reads are limited to the root;
 writes, shell execution, screenshots, and input remain disabled:
 
 ```bash
-./chat-with-cli local --root "$HOME/project"
+./cwc local --root "$HOME/project"
 ```
 
 For a remote setup, create a Relay configuration on a TLS-terminating host:
 
 ```bash
-./chat-with-cli relay setup \
+./cwc relay setup \
   --config /etc/chat-with-cli/config.toml \
   --state-dir /var/lib/chat-with-cli \
   --public-url https://cli.example.com \
   --instance-mode private
-./chat-with-cli relay --config /etc/chat-with-cli/config.toml
+./cwc relay --config /etc/chat-with-cli/config.toml
 ```
 
 Read the one-time setup token from the local file path printed by `relay
 setup`, open `https://cli.example.com/setup`, and create the owner account.
 The setup page is disabled after the first administrator is created.
 
-On the workstation, install the checksum-verified release and run `chat-with-cli`.
-The interactive **Connect this workstation** path performs first-time setup and
-connection as one flow. `connect` automatically refreshes OAuth or opens browser
-OAuth when needed. In a foreground terminal it then asks whether to use
+On the workstation, run the launch command printed by the verified installer.
+The dashboard starts a background Agent using the configured permissions.
+For a foreground connection instead, run `cwc connect`. It can
+refresh an OAuth session or ask for browser approval and lets you choose
 interactive local approvals, allow all capabilities for this process only, or
 stay with the configured profile. Missing or remotely expired OAuth credentials
 are re-authorized automatically; a genuinely missing local device identity is
@@ -76,13 +82,13 @@ Use `--manual-oauth` to force this flow:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ifloppy/chat-with-cli/main/install.sh | sh
-chat-with-cli agent setup \
+cwc agent setup \
   --relay https://cli.example.com \
   --root "$HOME/project" \
   --device workstation \
   --profile read-only \
   --install-systemd
-chat-with-cli connect
+cwc connect
 # Review config/unit before starting anything.
 systemctl --user daemon-reload
 systemctl --user enable --now chat-with-cli-agent.service
@@ -156,13 +162,13 @@ loopback `serve` HTTP mode are available when no Relay is needed.
 ## Common commands
 
 ```text
-chat-with-cli relay setup       create config and one-time setup token
-chat-with-cli relay install     review or apply a checksum-verified binary install
-chat-with-cli agent setup       create config and optional inactive user unit
-chat-with-cli doctor            inspect local and Relay prerequisites
-chat-with-cli status            show local config and user-unit state
-chat-with-cli update            verified atomic update (Android applies by default)
-chat-with-cli rollback          review or restore the verified local previous binary
+cwc relay setup       create config and one-time setup token
+cwc relay install     review or apply a checksum-verified binary install
+cwc agent setup       create config and optional inactive user unit
+cwc doctor            inspect local and Relay prerequisites
+cwc status            show local config and user-unit state
+cwc update            verified atomic update (Android applies by default)
+cwc rollback          review or restore the verified local previous binary
 ```
 
 `agent setup --install-systemd` writes a hardened user unit but never enables
@@ -182,10 +188,10 @@ security audit and first browser login are complete.
 - [Self-host with ChatGPT](docs/self-host-with-chatgpt.md)
 - [Troubleshooting](docs/troubleshooting.md)
 
-A device-pinned MCP endpoint advertises 34 native tools for legacy Agents or 38
-when `mcp_gateway_v1` is negotiated. The account-level `/mcp` endpoint adds
-read-only `devices_list` and conditionally advertises Gateway tools;
-its workstation tools accept the optional account-local selector returned by that list.
+A device-pinned MCP endpoint advertises native tools plus the Gateway and
+management tools supported by the connected Agent. The account-level `/mcp`
+endpoint adds read-only `devices_list` and conditionally advertises Gateway
+tools. Use a selector returned by that list when choosing a workstation.
 Read-only/destructive/open-world annotations and human-readable titles are explicit. The raw Streamable HTTP
 `initialize` and `tools/list` path is covered by a regression test; a client's
 tool cache or policy may still hide tools after a server-side change.
@@ -214,8 +220,7 @@ Portal persistence defaults to the Agent process lifetime. See
 ## License
 
 GPLv3. See [LICENSE](LICENSE). Version/build conventions are documented in
-[docs/release.md](docs/release.md); local commits are encouraged while the
-project remains unreleased.
+[docs/release.md](docs/release.md). See the [changelog](CHANGELOG.md) for release notes.
 
 ### Windows workstation
 

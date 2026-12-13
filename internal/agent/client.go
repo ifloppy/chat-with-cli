@@ -21,6 +21,7 @@ import (
 )
 
 type Client struct {
+	Workbench        protocol.WorkbenchHandlers // nil unless explicitly enrolled on this device
 	Engine           *engine.Engine
 	URL              string
 	Device           string
@@ -331,6 +332,12 @@ func agentURLForRoute(base, device, deviceID string) (string, error) {
 func (c *Client) serve(parent context.Context, conn *websocket.Conn) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	workbenchCtx := ctx
+	if len(c.Workbench) > 0 {
+		var stop context.CancelFunc
+		workbenchCtx, stop = c.Engine.WorkbenchContext(ctx)
+		defer stop()
+	}
 	var writeMu sync.Mutex
 	sem := make(chan struct{}, 32)
 	var batches sync.Map // request ID to context.CancelFunc
@@ -371,6 +378,9 @@ func (c *Client) serve(parent context.Context, conn *websocket.Conn) error {
 			continue
 		}
 		callCtx := ctx
+		if protocol.WorkbenchMethod(request.Method).Valid() {
+			callCtx = workbenchCtx
+		}
 		cleanup := func() {}
 		if request.Method == "computer_actions" {
 			var stop context.CancelFunc
@@ -414,6 +424,13 @@ func gatewayFeatures(eng *engine.Engine) []string {
 func (c *Client) sendCapabilities(ctx context.Context, conn *websocket.Conn) error {
 	cfg := c.Engine.Config()
 	features := append(gatewayFeatures(c.Engine), protocol.FeatureRPCCancel, "fs_read_image_v1")
+	if c.Identity != nil && c.DeviceID == c.Identity.ID() {
+		for _, method := range []protocol.WorkbenchMethod{protocol.WorkbenchTerminal, protocol.WorkbenchDesktop} {
+			if c.Workbench[method] != nil {
+				features = append(features, string(method))
+			}
+		}
+	}
 	if c.Engine.AndroidComputerUse() {
 		features = append(features, "android_computer_use_v1")
 	}
@@ -439,6 +456,9 @@ func (c *Client) sendCapabilities(ctx context.Context, conn *websocket.Conn) err
 }
 
 func (c *Client) handle(ctx context.Context, request protocol.Request) protocol.Response {
+	if method := protocol.WorkbenchMethod(request.Method); method.Valid() {
+		return c.handleWorkbench(ctx, method, request)
+	}
 	if c.OnToolCall != nil {
 		c.OnToolCall(ToolCall{Method: request.Method, Args: request.Args})
 	}

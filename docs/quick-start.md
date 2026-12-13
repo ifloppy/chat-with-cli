@@ -8,20 +8,18 @@ the deployment.
 
 ```bash
 go test ./...
-go build -o chat-with-cli ./cmd/chat-with-cli
+go build -o cwc ./cmd/chat-with-cli
 ```
 
-For an installed workstation, `chat-with-cli ui` opens the interactive control
-hub. Choose **Connect this workstation**: if local setup is missing, the same flow
-creates it first, then opens OAuth when needed and connects. The separate
-**Workstation settings** entry is for changing an existing configuration, while
-**Account** shows OAuth status and Login / Logout. If no Relay is supplied, the client uses the community public Relay
+For an installed workstation, run `cwc` to open the dashboard. Press Enter
+to configure the workstation, then Enter to sign in and start the Agent. Use
+`m` instead for manual sign-in and startup. Edit settings with `o`. If no Relay is supplied, the client uses the community public Relay
 `https://chat-with-cli.iruanp.com`; pass `--relay` to use a private Relay.
 
 Run the local MCP server over stdio for a first smoke test:
 
 ```bash
-./chat-with-cli local --root "$HOME/project"
+./cwc local --root "$HOME/project"
 ```
 
 The root grants filesystem reads only. Add `--allow-file-write` for file and
@@ -34,13 +32,13 @@ On the Relay host, choose a state directory owned by the Relay account and
 generate the configuration:
 
 ```bash
-./chat-with-cli relay setup \
+./cwc relay setup \
   --config /etc/chat-with-cli/config.toml \
   --state-dir /var/lib/chat-with-cli \
   --setup-token-file /var/lib/chat-with-cli/setup-token \
   --public-url https://cli.example.com \
   --instance-mode private
-./chat-with-cli relay --config /etc/chat-with-cli/config.toml
+./cwc relay --config /etc/chat-with-cli/config.toml
 ```
 
 Read the setup token locally from the path printed by the first command. Open
@@ -54,13 +52,13 @@ passes WebSockets; see [reverse-proxy.md](reverse-proxy.md).
 ## Workstation Agent
 
 ```bash
-./chat-with-cli agent setup \
+./cwc agent setup \
   --relay https://cli.example.com \
   --root "$HOME/project" \
   --device workstation \
   --profile read-only \
   --install-systemd
-./chat-with-cli connect
+./cwc connect
 # Review the generated config and unit before starting the Agent.
 systemctl --user daemon-reload
 systemctl --user enable --now chat-with-cli-agent.service
@@ -87,7 +85,7 @@ The account grant can list and route only that user's devices. Use
 
 `agent setup --install-systemd` writes a hardened user unit but deliberately
 does not enable or start it. Review the unit, complete browser OAuth, and use
-`chat-with-cli doctor` before any manual activation.
+`cwc doctor` before any manual activation.
 
 ## Next steps
 

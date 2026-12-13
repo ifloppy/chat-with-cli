@@ -45,6 +45,17 @@ const appJS = `
       "Task tools": "任务",
       "Screen tools": "电脑控制",
       "Install the Agent on the device you want to control, then connect your AI client.": "先在需要被控制的设备上安装 Agent，再连接 AI 客户端。",
+      "Copy manually": "请手动复制",
+      "Operating systems": "被控设备的操作系统",
+      "Agent online? Connect your AI client": "设备已在线？直接连接 AI 客户端",
+      "Run the command printed by the installer. On first launch, press Enter to set up the device.": "运行安装器最后显示的启动命令。首次打开时按 Enter 设置设备。",
+      "Use this Relay URL:": "Relay 地址填入：",
+      "Choose a workspace and keep the read-only profile. On the dashboard, press Enter to start the background Agent or m to sign in manually and start.": "选择工作目录，保留只读权限。回到主界面后按 Enter 启动后台 Agent，或按小写 m 手动登录并启动。",
+      "Alternative: set up a read-only workspace with commands": "备选：用命令创建只读工作区",
+      "Choose to write the systemd user unit during setup. Review your settings and stop any running Agent before enabling the service.": "设置时须先选择写入 systemd 用户服务。检查配置并停止正在运行的 Agent 后再启用。",
+      "Press M at the installer prompt for manual sign-in. If setup or sign-in fails, press R to retry.": "在安装器提示时按 M 可手动登录。设置或登录失败时按 R 原地重试。",
+      "Alternative: install from a ZIP file": "备选：用 ZIP 安装包安装",
+      "Extract the ZIP, open PowerShell in that folder, and run:": "解压 ZIP，在该目录打开 PowerShell 并运行：",
       "Step 1": "第一步",
       "Step 2": "第二步",
       "Install and connect your device": "安装并连接设备",
@@ -52,11 +63,9 @@ const appJS = `
       "Install the verified binary as your normal user, then create a read-only configuration.": "以普通用户身份安装经校验的二进制文件，再创建只读配置。",
       "Sign in in your browser and choose the local approval mode. Use the configured profile for read-only access. Replace the workspace path as needed.": "在浏览器登录并选择本地授权模式。若需只读访问，请使用已配置权限模式。按需修改工作目录。",
       "Optional: start at login with systemd": "可选：使用 systemd 登录自启动",
-      "After reviewing the configuration, stop the foreground Agent before enabling the user service.": "检查配置后，先停止前台 Agent，再启用用户服务。",
       "Open PowerShell as the normal signed-in Windows user. This one-line command downloads the Windows package, verifies the bundled executable in the installer, and starts an interactive OAuth connection.": "以当前普通 Windows 用户打开 PowerShell。这条命令下载 Windows 安装包，由安装器校验二进制文件，并启动交互式 OAuth 连接。",
       "Download Windows package": "下载 Windows 安装包",
       "This Relay does not host a Windows package. Download the Windows x64 ZIP from a release that includes it, extract it, and run the command below.": "此 Relay 未托管 Windows 安装包。请从提供 Windows x64 ZIP 的发行版下载、解压，再运行下方命令。",
-      "Alternatively, extract the ZIP, open PowerShell in that folder, and run:": "也可以手动解压 ZIP，在该目录打开 PowerShell 并运行：",
       "The installer creates a read-write profile without an extra shell sandbox and asks for confirmation. Foreground mode uses local interactive approvals. No administrator access is required. Native Windows ARM64 and full Windows GUI control are not currently supported.": "安装器创建不含额外 Shell 沙盒的读写配置，并要求确认。前台模式使用本地交互式授权，无需管理员权限。暂不支持原生 Windows ARM64 和完整的 Windows 图形界面控制。",
       "Optional: unattended startup or existing installation": "可选：无人值守启动或已有安装",
       "For background installation, omit -Foreground. This starts a per-user scheduled task at Windows sign-in. For an existing installation, rerun the same installer to resume or edit settings; stop any running Agent before starting another.": "后台安装时省略 -Foreground，即会创建当前用户登录自启动的计划任务。已有安装可重复运行同一安装器以继续配置或编辑设置；启动另一 Agent 前先停止正在运行的实例。",
@@ -152,12 +161,9 @@ const appJS = `
       "Reverse proxy": "反向代理", "Cloudflare": "Cloudflare", "User account": "用户账户", "Administration": "管理", "Account": "账户", "Password": "密码", "Chat with CLI account": "Chat with CLI 账户", "Sign in to manage your connected workstations and authorizations.": "登录以管理已连接的工作站和授权。", "Authorizations": "授权", "Sessions": "会话",
       "Troubleshooting": "故障排查", "Backup and restore": "备份与恢复", "Upgrade and rollback": "升级与回滚",
       "Self-host a private Relay with ChatGPT": "使用 ChatGPT 自建私有 Relay",
-      "Get started": "开始使用", "Add a workstation in a few calm steps.": "用几个清晰步骤添加工作站。",
       "A connection you can understand.": "一条可以理解的连接。", "Advertisement": "广告", "Primary navigation": "主导航", "MCP client connected through an outbound Relay to an Agent": "MCP 客户端通过主动外连 Relay 连接到 Agent", "Chat with CLI · Connect with confidence": "Chat with CLI · 自信连接", "Documentation · Chat with CLI": "文档 · Chat with CLI", "Set up Chat with CLI": "设置 Chat with CLI",
       "outbound · scoped · observable": "主动外连 · 有范围 · 可观测",
-      "MCP tools, clearly annotated": "个 MCP 工具，清晰标注", "capabilities enabled by surprise": "项意外启用的能力", "small binary to install": "个小型二进制文件",
-      "1. Create a safe local Agent config": "1. 创建安全的本地 Agent 配置", "Read-only is the default profile.": "默认 profile 是只读。",
-      "2. Connect interactively": "2. 交互式连接", "3. Connect your MCP client": "3. 连接 MCP 客户端", "Run": "运行", "Browser OAuth opens automatically when needed, then the local terminal asks how to approve temporary capabilities for this session.": "需要时会自动打开浏览器 OAuth，然后本地终端会询问如何批准本次会话的临时能力。",
+      "Tools labeled by capability": "工具按能力标注", "public ports required on your device": "个需要在设备上开放的公网端口", "small binary to install": "个小型二进制文件",
       "No device inventory or host information is exposed on this public page.": "此公共页面不会暴露设备清单或主机信息。",
       "Keep the public Relay available": "一起保持公共 Relay 可用",
       "A companion app can verify a rewarded AdMob view and issue a short-lived, signed usage entitlement.": "伴侣应用可以验证激励式 AdMob 广告，并签发短期签名使用 entitlement。",
@@ -200,7 +206,7 @@ const appJS = `
       "The Relay has not created its owner account yet. Use the one-time token stored locally on the Relay host.": "Relay 还没有创建所有者账户，请使用 Relay 主机本地保存的一次性 token。",
       "Owner setup is complete. Devices and credentials are visible only after administrator sign-in.": "所有者设置已完成；设备和凭据只有管理员登录后才能查看。",
       "OAuth credentials are bound to one user, exact device resource, and scope. New public devices use cryptographic immutable IDs.": "OAuth 凭据绑定到单一用户、精确设备资源和 scope；新的公共设备使用加密生成的不可变 ID。",
-      "Install once, then run": "安装一次，然后运行", "chat-with-cli ui": "chat-with-cli ui",
+      "Install once, then run": "安装一次，然后运行", "chat-with-cli ui": "chat-with-cli ui", "Older installations can still use the chat-with-cli command.": "旧版仍可使用 chat-with-cli 命令。",
       "Open the interactive terminal hub to set up a workstation, connect it, or run diagnostics.": "打开交互式终端中心，设置工作站、连接工作站或运行诊断。",
       "Chat with CLI account": "Chat with CLI 账户", "Sign in to manage your connected workstations and authorizations.": "登录以管理已连接的工作站和授权。",
       "Do not trust a public Relay with sensitive access.": "不要将敏感权限交给公共 Relay。", "The operator controls the server code and can observe or alter MCP traffic. This service isolates users from each other, not from its operator. Self-host a private Relay for high-trust use.": "运营者控制服务器代码，可能观察或修改 MCP 流量。此服务只隔离用户之间的访问，不能隔离用户与运营者。需要高信任时，请自建私有 Relay。",
@@ -417,6 +423,7 @@ const appJS = `
         closeLanguageMenus();
         menu.hidden = !open;
         event.currentTarget.setAttribute("aria-expanded", open ? "true" : "false");
+        if (open) menu.querySelector('[aria-checked="true"]')?.focus();
       });
     });
     document.querySelectorAll("[data-language-option]").forEach((option) => {
@@ -427,6 +434,7 @@ const appJS = `
         root.dataset.locale = value;
         persist(localeKey, value);
         closeLanguageMenus();
+        event.currentTarget.closest(".language-picker")?.querySelector("[data-language-menu-toggle]")?.focus();
         translate();
         applyTheme(stored(themeKey, "auto"));
       });
@@ -438,7 +446,27 @@ const appJS = `
     });
     if (!root.dataset.cwcLanguageDocumentBound) {
       root.dataset.cwcLanguageDocumentBound = "true";
-      document.addEventListener("click", (event) => { if (!event.target.closest(".language-picker")) closeLanguageMenus(); });
+      const closeOutside = (event) => { if (!event.target.closest(".language-picker")) closeLanguageMenus(); };
+      document.addEventListener("click", closeOutside);
+      document.addEventListener("focusin", closeOutside);
+      document.addEventListener("keydown", (event) => {
+        const picker = event.target.closest(".language-picker");
+        const menu = picker?.querySelector("[data-language-menu]");
+        if (!menu || menu.hidden) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          closeLanguageMenus();
+          picker.querySelector("[data-language-menu-toggle]")?.focus();
+          return;
+        }
+        const options = Array.from(menu.querySelectorAll("[data-language-option]"));
+        const index = options.indexOf(event.target.closest("[data-language-option]"));
+        const next = {ArrowUp: (index + options.length - 1) % options.length,
+          ArrowDown: (index + 1) % options.length, Home: 0, End: options.length - 1}[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        options[next].focus();
+      });
     }
   }
   function closeLanguageMenus() {
@@ -464,6 +492,7 @@ const appJS = `
     if (document.querySelector('form[action="/account/action"]')) {
       document.querySelector(".page")?.classList.add("account-page");
     }
+    const hasAccountEntry = document.querySelector('.account-page, form[action="/account/login"], .hero [href="/account"]');
     const navs = Array.from(document.querySelectorAll(".nav"));
     document.querySelectorAll(".topbar").forEach((topbar) => {
       if (topbar.querySelector(".nav")) return;
@@ -476,7 +505,7 @@ const appJS = `
     });
     navs.forEach((nav) => {
       let account = nav.querySelector('[data-account-entry="account"]');
-      if (!account) {
+      if (!hasAccountEntry && !account) {
         const existing = nav.querySelector('a[href="/account"]');
         account = makeAccountEntry(false);
         if (existing) existing.replaceWith(account);
@@ -494,25 +523,6 @@ const appJS = `
       }
       nav.querySelectorAll(".ui-controls, [data-account-entry]").forEach((entry) => utilities.appendChild(entry));
     });
-  }
-  function ensureAccountActions() {
-    const header = document.querySelector(".account-page .page-header");
-    if (!header || header.dataset.accountActionsBound) return;
-    header.dataset.accountActionsBound = "true";
-    const copy = document.createElement("div");
-    copy.className = "page-header-copy";
-    while (header.firstChild) copy.appendChild(header.firstChild);
-    const actions = document.createElement("div");
-    actions.className = "page-header-actions";
-    const connect = document.createElement("a");
-    connect.className = "button primary";
-    connect.href = "/connect";
-    connect.dataset.accountConnect = "true";
-    connect.dataset.i18n = "Connect a workstation";
-    connect.textContent = "Connect a workstation";
-    actions.appendChild(connect);
-    header.classList.add("page-header-row");
-    header.append(copy, actions);
   }
   function dialogSpec(action, form) {
     if (action === "rename-device") return {title: "Rename device", help: "Choose a display name for this workstation."};
@@ -703,7 +713,6 @@ const appJS = `
     upgradeMaterialSelects();
     upgradeMaterialButtons();
     ensureAccountNavigation();
-    ensureAccountActions();
     bindControls();
     bindDialogs();
     bindCopyButtons();
@@ -717,14 +726,87 @@ const appJS = `
     script.onload = upgradeMaterialComponents;
     document.head.appendChild(script);
   }
-  function copyText(button) {
+  // The unenhanced links still take readers to each full platform guide.
+  function bindConnectPlatforms() {
+    const list = document.querySelector(".connect-platforms");
+    if (!list) return;
+    const tabs = Array.from(list.querySelectorAll('a[href^="#"]'));
+    const panels = tabs.map((tab) => document.getElementById(tab.hash.slice(1)));
+    if (!tabs.length || panels.some((panel) => !panel)) return;
+    function select(index) {
+      tabs.forEach((tab, i) => {
+        tab.setAttribute("aria-selected", String(i === index));
+        tab.tabIndex = i === index ? 0 : -1;
+        panels[i].hidden = i !== index;
+      });
+    }
+    function syncHash() {
+      const target = document.getElementById(location.hash.slice(1));
+      const index = panels.indexOf(target?.closest(".connect-platform"));
+      // A link to step two should not reset the device chosen in step one.
+      if (index >= 0) {
+        select(index);
+        const details = target.closest("details");
+        if (details) details.open = true;
+      } else if (!location.hash || !list.querySelector('[aria-selected="true"]')) select(0);
+    }
+    list.setAttribute("role", "tablist");
+    tabs.forEach((tab, i) => {
+      tab.id = "tab-" + panels[i].id;
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-controls", panels[i].id);
+      panels[i].setAttribute("role", "tabpanel");
+      panels[i].setAttribute("aria-labelledby", tab.id);
+      panels[i].tabIndex = 0;
+      tab.addEventListener("click", (event) => {
+        if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        select(i);
+        if (location.hash !== tab.hash) history.pushState(null, "", tab.hash);
+      });
+      tab.addEventListener("keydown", (event) => {
+        const next = {ArrowLeft: (i + tabs.length - 1) % tabs.length, ArrowRight: (i + 1) % tabs.length,
+          Home: 0, End: tabs.length - 1, " ": i}[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        tabs[next].focus();
+        tabs[next].click();
+      });
+    });
+    syncHash();
+    window.addEventListener("hashchange", syncHash);
+  }
+  const copyAttempts = new WeakMap();
+  async function copyText(button) {
     const target = document.getElementById(button.dataset.copyTarget);
     if (!target) return;
     const value = target.textContent.trim();
-    const done = () => { const original = button.textContent; button.textContent = locale() === "zh-CN" ? "已复制" : "Copied"; setTimeout(() => { button.textContent = original; }, 1400); };
-    const fallback = () => { const area = document.createElement("textarea"); area.className = "copy-fallback"; area.value = value; document.body.appendChild(area); area.select(); try { document.execCommand("copy"); done(); } catch (_) {} area.remove(); };
-    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(value).then(done).catch(fallback);
-    else fallback();
+    const attempt = {};
+    copyAttempts.set(button, attempt);
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(value);
+      copied = true;
+    } catch (_) {
+      if (copyAttempts.get(button) !== attempt || !button.isConnected) return;
+      const area = document.createElement("textarea");
+      area.className = "copy-fallback";
+      area.value = value;
+      document.body.appendChild(area);
+      area.select();
+      try { copied = document.execCommand("copy"); } catch (_) {}
+      area.remove();
+      button.focus({preventScroll: true});
+      if (!copied) window.getSelection()?.selectAllChildren(target);
+    }
+    if (copyAttempts.get(button) !== attempt) return;
+    const label = copied ? "Copied" : "Copy manually";
+    button.textContent = translations[locale()]?.[label] || label;
+    setTimeout(() => {
+      if (copyAttempts.get(button) !== attempt) return;
+      button.textContent = translations[locale()]?.Copy || "Copy";
+      copyAttempts.delete(button);
+    }, copied ? 1400 : 3500);
   }
   function adGateRequired() {
     const path = window.location.pathname || "/";
@@ -831,23 +913,35 @@ const appJS = `
   }
   document.querySelectorAll("[data-ui-controls]").forEach(makeControls);
   ensureAccountNavigation();
-  ensureAccountActions();
   normalizeActionForms();
   bindControls();
   applyTheme(stored(themeKey, "auto"));
   translate();
   bindDialogs();
+  bindConnectPlatforms();
   function bindCopyButtons() {
     document.querySelectorAll("[data-copy-target]").forEach((button) => {
       if (button.dataset.cwcBound) return;
       button.dataset.cwcBound = "true";
+      button.setAttribute("aria-live", "polite");
       button.addEventListener("click", () => copyText(button));
     });
   }
   bindCopyButtons();
   document.querySelectorAll(".button, button, .nav a").forEach((element) => element.addEventListener("pointerdown", (event) => createRipple(element, event)));
+  const submitting = new Map();
+  function unlockForm(form) {
+    const submit = submitting.get(form);
+    submit?.removeAttribute("aria-busy");
+    submit?.removeAttribute("aria-disabled");
+    delete form.dataset.cwcSubmitting;
+    submitting.delete(form);
+  }
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) submitting.forEach((_, form) => unlockForm(form));
+  });
   document.querySelectorAll("form").forEach((form) => form.addEventListener("submit", (event) => {
-    if (form.dataset.allowDoubleSubmit) return;
+    if (event.defaultPrevented || form.dataset.allowDoubleSubmit) return;
     if (form.dataset.cwcSubmitting === "true") {
       event.preventDefault();
       return;
@@ -856,6 +950,9 @@ const appJS = `
     // Never disable the submitter here: disabled successful controls are
     // omitted from form submission, including their security-sensitive name/value.
     const submit = event.submitter;
+    submitting.set(form, submit);
+    // A later listener (including the local preview) can cancel navigation.
+    setTimeout(() => { if (event.defaultPrevented) unlockForm(form); }, 0);
     if (submit) {
       submit.setAttribute("aria-busy", "true");
       submit.setAttribute("aria-disabled", "true");

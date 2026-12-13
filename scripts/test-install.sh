@@ -33,6 +33,10 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "$dest" ] || exit 2
 name=${url##*/}
+case "$url" in
+  */releases\?per_page=20) name=releases.json ;;
+  */download/*) [ -z "${TEST_TAG:-}" ] || [ "$url" = "https://github.com/ifloppy/chat-with-cli/releases/download/$TEST_TAG/$name" ] || exit 22 ;;
+esac
 [ -f "$TEST_ASSETS_DIR/$name" ] || exit 22
 cp "$TEST_ASSETS_DIR/$name" "$dest"
 EOF
@@ -45,6 +49,7 @@ printf 'android arm64\n' > "$TMP/releases/chat-with-cli-android-arm64"
 
 run_install() {
   env -u PREFIX -u TERMUX_VERSION -u TERMUX__PREFIX -u TERMUX_APP__PACKAGE_NAME -u SHELL \
+    -u CHAT_WITH_CLI_INSTALL_DIR -u CHAT_WITH_CLI_REPO -u TEST_TAG \
     PATH="$TMP/mock-bin:$PATH" \
     CHAT_WITH_CLI_VERSION=v0-test \
     TEST_ASSETS_DIR="$TMP/releases" \
@@ -59,9 +64,69 @@ check() {
 run_install HOME="$TMP/linux-home" TEST_ARCH=x86_64 > "$TMP/linux.log"
 check "$TMP/releases/chat-with-cli-linux-amd64" "$TMP/linux-home/.local/bin/chat-with-cli"
 
+check "$TMP/releases/chat-with-cli-linux-amd64" "$TMP/linux-home/.local/bin/cwc"
+[ "$(readlink "$TMP/linux-home/.local/bin/cwc")" = chat-with-cli ]
+
+# Upgrade an old single-name installation, then simulate an atomic update
+# and verify that both command names still select exactly one executable.
+legacy="$TMP/legacy"
+mkdir -p "$legacy"
+printf 'old version\n' > "$legacy/chat-with-cli"
+run_install HOME="$TMP/linux-home" CHAT_WITH_CLI_INSTALL_DIR="$legacy" TEST_ARCH=amd64 > /dev/null
+check "$TMP/releases/chat-with-cli-linux-amd64" "$legacy/cwc"
+printf '#!/bin/sh\nprintf "updated:%%s\\n" "$1"\n' > "$legacy/next"
+chmod +x "$legacy/next"
+mv -f "$legacy/next" "$legacy/chat-with-cli"
+[ "$("$legacy/cwc" version)" = 'updated:version' ]
+[ "$("$legacy/chat-with-cli" version)" = 'updated:version' ]
+
+# A preexisting unrelated command or dangling link must never be repointed.
+mkdir -p "$TMP/collision"
+printf 'unrelated\n' > "$TMP/collision/cwc"
+printf 'old\n' > "$TMP/collision/chat-with-cli"
+if run_install HOME="$TMP/linux-home" CHAT_WITH_CLI_INSTALL_DIR="$TMP/collision" > "$TMP/collision.log" 2>&1; then
+  echo 'unrelated cwc command was overwritten' >&2
+  exit 1
+fi
+grep -Fxq 'unrelated' "$TMP/collision/cwc"
+grep -Fxq 'old' "$TMP/collision/chat-with-cli"
+mkdir -p "$TMP/dangling"
+ln -s other "$TMP/dangling/cwc"
+if run_install HOME="$TMP/linux-home" CHAT_WITH_CLI_INSTALL_DIR="$TMP/dangling" > "$TMP/dangling.log" 2>&1; then
+  echo 'unrelated cwc symlink was followed' >&2
+  exit 1
+fi
+[ "$(readlink "$TMP/dangling/cwc")" = other ]
+[ ! -e "$TMP/dangling/chat-with-cli" ]
+
+# A compact API response still chooses the first (possibly prerelease) tag.
+# Verify the displayed command unquotes to the new binary, not a stale one.
+printf '%s\n' '[{"tag_name":"v1.2.3-rc.2"},{"tag_name":"v1.1.0"}]' > "$TMP/releases/releases.json"
+custom="$TMP/Doe's tools"
+run_install HOME="$TMP/linux-home" CHAT_WITH_CLI_VERSION=latest TEST_TAG=v1.2.3-rc.2 \
+  CHAT_WITH_CLI_INSTALL_DIR="$custom" TEST_ARCH=amd64 > "$TMP/custom.log"
+check "$TMP/releases/chat-with-cli-linux-amd64" "$custom/chat-with-cli"
+launch=$(sed -n '/Open the control center:/{n;p;}' "$TMP/custom.log")
+[ "$(sh -c "printf '%s' $launch")" = "$custom/cwc" ]
+PATH="$TMP/linux-home/.local/bin:$PATH" run_install HOME="$TMP/linux-home" TEST_ARCH=x86_64 > "$TMP/path.log"
+grep -Fxq '  cwc' "$TMP/path.log"
+PATH="$TMP/linux-home/.local/bin:$custom:$PATH" run_install HOME="$TMP/linux-home" \
+  CHAT_WITH_CLI_INSTALL_DIR="$custom" TEST_ARCH=arm64 > "$TMP/shadow.log"
+grep -Fxq "$launch" "$TMP/shadow.log"
+
+# Missing release metadata must not look like a completed install.
+if run_install HOME="$TMP/linux-home" CHAT_WITH_CLI_VERSION=latest TEST_ASSETS_DIR="$TMP/no-assets" \
+  > "$TMP/no-metadata.log" 2>&1; then
+  echo 'Missing release metadata was incorrectly accepted' >&2
+  exit 1
+fi
+grep -Fq 'CHAT_WITH_CLI_VERSION=' "$TMP/no-metadata.log"
+check "$TMP/releases/chat-with-cli-linux-amd64" "$TMP/linux-home/.local/bin/chat-with-cli"
+
 # Termux selection must not accidentally install the Linux ARM64 build.
 run_install HOME="$TMP/termux" TERMUX_VERSION=0.119 PREFIX="$TMP/termux" TEST_ARCH=aarch64 > "$TMP/termux.log"
 check "$TMP/releases/chat-with-cli-android-arm64" "$TMP/termux/bin/chat-with-cli"
+check "$TMP/releases/chat-with-cli-android-arm64" "$TMP/termux/bin/cwc"
 grep -q 'Android does not provide' "$TMP/termux.log"
 # If PATH is missing the default Termux bin directory, the next Bash session
 # must load it automatically, without creating duplicate entries on reruns.
@@ -115,6 +180,18 @@ fi
 grep -q 'SHA-256 verification failed' "$TMP/tampered.log"
 check "$TMP/releases/chat-with-cli-android-arm64" "$TMP/termux/bin/chat-with-cli"
 
+# Reject ambiguous manifests, even when the first matching hash is correct.
+mkdir -p "$TMP/duplicate"
+cp "$TMP/releases/"* "$TMP/duplicate/"
+grep 'chat-with-cli-android-arm64' "$TMP/releases/SHA256SUMS" >> "$TMP/duplicate/SHA256SUMS"
+if run_install HOME="$TMP/termux" TERMUX_VERSION=0.119 PREFIX="$TMP/termux" TEST_ARCH=aarch64 \
+  TEST_ASSETS_DIR="$TMP/duplicate" > "$TMP/duplicate.log" 2>&1; then
+  echo 'Duplicate checksum was incorrectly accepted' >&2
+  exit 1
+fi
+grep -q 'exactly one valid SHA-256' "$TMP/duplicate.log"
+check "$TMP/releases/chat-with-cli-android-arm64" "$TMP/termux/bin/chat-with-cli"
+
 # Never replace a symlinked destination.
 rm "$TMP/termux/bin/chat-with-cli"
 ln -s "$TMP/releases/chat-with-cli-android-arm64" "$TMP/termux/bin/chat-with-cli"
@@ -124,4 +201,4 @@ if run_install HOME="$TMP/termux" TERMUX_VERSION=0.119 PREFIX="$TMP/termux" TEST
 fi
 grep -q 'refusing to replace symlink' "$TMP/symlink.log"
 
-printf 'Installer tests passed (Linux, Termux, explicit prefix, missing asset, SHA-256, symlink).\n'
+printf 'Installer tests passed (Linux, Termux, cwc/legacy, collision, PATH, release tags, missing asset, SHA-256, symlink).\n'

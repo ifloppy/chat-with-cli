@@ -8,21 +8,26 @@ For a normal unprivileged Linux workstation:
 curl -fsSL https://raw.githubusercontent.com/ifloppy/chat-with-cli/main/install.sh | sh
 ```
 
-After the verified binary is installed, the shortest path is:
+Run the command printed at the end of the installer. This is `cwc`
+when the new binary is first on PATH, otherwise a quoted path you can paste
+immediately. On the dashboard:
 
-```bash
-chat-with-cli ui
-```
-
-The interactive terminal hub uses `https://chat-with-cli.iruanp.com` as its
-default Relay and lets you replace it before writing the Agent configuration.
-The same UI opens when `chat-with-cli` is run without arguments in an
-interactive terminal.
+1. Press **Enter** to configure this workstation. Review the Relay (default
+   `https://chat-with-cli.iruanp.com`), workspace and permissions. If the
+   directory is missing, choose another or explicitly confirm creation.
+2. Press **Enter** again to sign in and start the background Agent. For a
+   manual callback, press `m` instead. Neither setup nor installation starts it.
+3. While running, **Enter** opens logs. `o` edits settings and `q` detaches.
+   Use `cwc connect` instead for a foreground session.
 
 The bootstrap script detects Linux amd64/arm64 and Termux on Android arm64,
 resolves the newest GitHub release (including prereleases), downloads the matching
 binary and `SHA256SUMS`, verifies SHA-256, and atomically installs to
-`~/.local/bin/chat-with-cli` on Linux or `$PREFIX/bin/chat-with-cli` in Termux.
+`~/.local/bin/cwc` on Linux or `$PREFIX/bin/cwc` in Termux. This is a relative
+link to the original `chat-with-cli` executable in the same directory, so
+existing scripts, services, updates and rollbacks use the same binary. Rerun
+the installer to add `cwc` to an older installation. If an unrelated `cwc`
+already exists there, choose another `CHAT_WITH_CLI_INSTALL_DIR`.
 The Termux default is already on PATH in a normal session. If PATH is missing
 that directory, the installer idempotently updates the active Bash, Zsh, or
 Fish startup file; reopening the shell applies the change. Because the
@@ -64,8 +69,8 @@ For a minimal read-only connection (does not start a background service):
 
 ```sh
 mkdir -p "$HOME/projects"
-chat-with-cli agent setup --device termux-phone --root "$HOME/projects" --profile read-only
-chat-with-cli connect --manual-oauth
+cwc agent setup --device termux-phone --root "$HOME/projects" --profile read-only
+cwc connect --manual-oauth
 ```
 
 File operations use a guarded, component-by-component `openat` path walk
@@ -83,13 +88,13 @@ are addressed; `--root` does **not** sandbox arbitrary shell commands.
 Preview the exact destination and release asset:
 
 ```bash
-chat-with-cli relay install --version latest
+cwc relay install --version latest
 ```
 
 Apply the install only after review:
 
 ```bash
-sudo chat-with-cli relay install --version latest --apply
+sudo cwc relay install --version latest --apply
 ```
 
 `latest` resolves the newest non-draft GitHub release, including prereleases.
@@ -105,12 +110,12 @@ atomically replaces the destination. It never executes downloaded shell code.
 To also write the hardened Relay unit:
 
 ```bash
-sudo chat-with-cli relay install --version latest --apply --write-systemd
+sudo cwc relay install --version latest --apply --write-systemd
 ```
 
 The command only writes the unit. It does **not** run `daemon-reload`, enable,
 or start the service. Existing units are not overwritten unless
-`--force-systemd` is explicitly supplied. Run `chat-with-cli relay setup` to
+`--force-systemd` is explicitly supplied. Run `cwc relay setup` to
 create `/etc/chat-with-cli/config.toml` and the one-time setup token before
 starting the unit.
 
@@ -119,13 +124,13 @@ starting the unit.
 Preview:
 
 ```bash
-chat-with-cli update --version latest
+cwc update --version latest
 ```
 
 Apply:
 
 ```bash
-sudo chat-with-cli update --version latest --apply
+sudo cwc update --version latest --apply
 ```
 
 Before replacement the current binary is copied to `<binary>.previous` and a
@@ -136,13 +141,13 @@ local `<binary>.previous.sha256` is written. No service is restarted.
 Preview:
 
 ```bash
-chat-with-cli rollback
+cwc rollback
 ```
 
 Restore the local previous binary:
 
 ```bash
-sudo chat-with-cli rollback --apply
+sudo cwc rollback --apply
 ```
 
 Rollback verifies the local sidecar checksum before restoring the backup. A
@@ -156,15 +161,15 @@ and review release provenance for high-value deployments.
 
 ### Updating native Termux
 
-Run `chat-with-cli update` to install the latest checksum-verified Android ARM64 release, or `chat-with-cli update --check` to preview. The running Agent is not restarted; restart it explicitly to use the new binary. No root or local compiler is required.
+Run `cwc update` to install the latest checksum-verified Android ARM64 release, or `cwc update --check` to preview. The running Agent is not restarted; restart it explicitly to use the new binary. No root or local compiler is required.
 
 
 ### Resume interrupted setup (all workstation platforms)
 
-Repeat the same `chat-with-cli agent setup` command to resume without
+Repeat the same `cwc agent setup` command to resume without
 replacing identical settings or the device identity. To review or change
-existing settings, run `chat-with-cli agent setup --interactive` in a local
+existing settings, run `cwc agent setup --interactive` in a local
 terminal. The TUI setup menu is also available on every supported workstation.
-Use `chat-with-cli login --ensure` to reuse or refresh the existing OAuth
+Use `cwc login --ensure` to reuse or refresh the existing OAuth
 session or complete authorization if it is missing. If browser authorization
-fails, retry or use `chat-with-cli login --ensure --manual-oauth`.
+fails, retry or use `cwc login --ensure --manual-oauth`.

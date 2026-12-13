@@ -74,7 +74,7 @@ client's cache, account policy, plan, or safety filtering.
    challenge are not HTML challenge pages.
 3. Reconnect or use the client's **Refresh tools** action after a descriptor
    change. A cached tool list can outlive a successful OAuth login.
-4. Run `chat-with-cli doctor --relay ... --device-id ...`. For a separately
+4. Run `cwc doctor --relay ... --device-id ...`. For a separately
    issued MCP bearer token, add `--mcp-token`; this performs authenticated
    `initialize` and `tools/list` checks without displaying the token.
 5. If the server-side raw check returns 35/39 on `/mcp` (or 34/38 on a device-pinned

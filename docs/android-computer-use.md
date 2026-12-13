@@ -13,7 +13,7 @@ For a screenshot-only computer session on a KernelSU device, grant Termux the
 usual local KernelSU authorization for `su`, then run:
 
 ```sh
-CWC_ANDROID_BACKEND=root chat-with-cli connect --manual-oauth \
+CWC_ANDROID_BACKEND=root cwc connect --manual-oauth \
   --approval-mode=configured --profile=custom --allow-screen \
   --allow-accessibility=false --allow-computer-use=false \
   --allow-exec=false --allow-file-write=false
@@ -46,7 +46,7 @@ For example, after establishing the connection:
 
 ```sh
 CWC_ANDROID_BACKEND=adb CWC_ANDROID_ADB_SERIAL='192.0.2.10:5555' \
-  chat-with-cli connect --manual-oauth --approval-mode=configured \
+  cwc connect --manual-oauth --approval-mode=configured \
   --profile=custom --allow-screen
 ```
 

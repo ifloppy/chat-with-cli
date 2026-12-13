@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -614,5 +615,75 @@ func TestRepeatedAgentSetupPreservesConfigurationAndIdentity(t *testing.T) {
 	after, err = os.ReadFile(configPath)
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("rejected setup changed config: %v", err)
+	}
+}
+
+func TestPromptEOFIsNotConsent(t *testing.T) {
+	r := bufio.NewReader(strings.NewReader("\ny"))
+	for _, want := range []string{"default", "y"} {
+		if got, err := uiPrompt(r, io.Discard, "test", "default"); err != nil || got != want {
+			t.Fatalf("got %q, %v; want %q", got, err, want)
+		}
+	}
+	if _, err := uiPrompt(r, io.Discard, "test", "yes"); err != io.EOF {
+		t.Fatalf("closed input applied a default: %v", err)
+	}
+}
+
+func TestPromptWorkspaceRootRequiresExplicitCreation(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "new project")
+	input := bufio.NewReader(strings.NewReader("\n\n" + dir + "\n"))
+	root, err := promptWorkspaceRoot(input, io.Discard, missing)
+	if err != nil || root != dir {
+		t.Fatalf("retry: %q, %v", root, err)
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatal("empty confirmation must not create a workspace")
+	}
+	input = bufio.NewReader(strings.NewReader("\ny\n"))
+	root, err = promptWorkspaceRoot(input, io.Discard, missing)
+	if err != nil || root != missing {
+		t.Fatalf("confirmed: %q, %v", root, err)
+	}
+	if info, err := os.Stat(missing); err != nil || !info.IsDir() {
+		t.Fatalf("confirmed workspace was not created: %v", err)
+	}
+}
+
+func TestRelayCommandLinkKeepsOneUpgradeTarget(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("relay installer is Linux only")
+	}
+	dir := t.TempDir()
+	target := filepath.Join(dir, "chat-with-cli")
+	command := filepath.Join(dir, "cwc")
+	if err := relayCommandLink(target, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(command); !os.IsNotExist(err) {
+		t.Fatal("review must not create a command")
+	}
+	for _, version := range []string{"old", "new"} {
+		next := target + ".next"
+		if err := os.WriteFile(next, []byte(version), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(next, target); err != nil {
+			t.Fatal(err)
+		}
+		if err := relayCommandLink(target, true); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(command); err != nil || string(got) != version {
+			t.Fatalf("command did not follow replacement: %q, %v", got, err)
+		}
+	}
+	other := t.TempDir()
+	if err := os.Symlink("unrelated", filepath.Join(other, "cwc")); err != nil {
+		t.Fatal(err)
+	}
+	if err := relayCommandLink(filepath.Join(other, "chat-with-cli"), true); err == nil {
+		t.Fatal("unrelated command was accepted")
 	}
 }

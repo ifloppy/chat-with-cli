@@ -53,19 +53,18 @@ func (s *stringList) Set(value string) error {
 }
 
 func main() {
+	var command string
 	if len(os.Args) < 2 {
-		if interactiveTerminalAvailable() {
-			if err := tui.Run(""); err != nil {
-				log.Printf("error: %v", err)
-				os.Exit(1)
-			}
-			return
+		if !interactiveTerminalAvailable() {
+			usage()
+			os.Exit(2)
 		}
-		usage()
-		os.Exit(2)
+		command = "ui"
+	} else {
+		command = os.Args[1]
 	}
 	var err error
-	switch os.Args[1] {
+	switch command {
 	case "local":
 		err = runLocal(os.Args[2:])
 	case "serve":
@@ -132,34 +131,40 @@ func interactiveTerminalAvailable() bool {
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `chat-with-cli - open-source MCP remote development bridge
+	fmt.Fprint(os.Stderr, `cwc - Chat With CLI, open-source MCP remote development bridge
 
-Usage:
-  chat-with-cli local [flags]   Run MCP over stdio on this machine
-  chat-with-cli serve [flags]   Run direct Streamable HTTP MCP on this machine
-  chat-with-cli relay [flags]   Run the public relay/MCP gateway
-  chat-with-cli relay setup     Create relay config and one-time setup token
-  chat-with-cli relay install   Review or apply a checksum-verified binary install
-  chat-with-cli connect         Recommended interactive connect; OAuth is automatic
-  chat-with-cli ui              Full-screen terminal control center (default in a TTY)
-  chat-with-cli menu            Legacy onboarding/settings menu
-  chat-with-cli mcp [command]   Manage downstream MCP servers and registry
-  chat-with-cli agent [flags]   Connect this machine outbound to a relay
-  chat-with-cli agent setup     Create agent config and optional user unit
-  chat-with-cli login [flags]   Explicit browser OAuth login / re-authorization
-  chat-with-cli logout [flags]  Revoke this workstation OAuth session and remove local credentials
-  chat-with-cli doctor [flags]  Check relay, OAuth, MCP, and local prerequisites
-  chat-with-cli status          Show local configuration/service status
-  chat-with-cli install-local   Review/apply a local binary with verified rollback backup
-  chat-with-cli update          Verified atomic update (Android applies by default)
-  chat-with-cli rollback        Review or restore the verified previous binary
-  chat-with-cli token           Generate a strong random token
-  chat-with-cli version         Print version
+Workstation:
+  cwc                  Open the dashboard in a terminal; Enter to set up or start
+  cwc connect [flags]  Run a foreground connection with interactive approvals
+  cwc status           Show local configuration/service status
+  cwc doctor [flags]   Check relay, OAuth, MCP, and local prerequisites
+  cwc mcp [command]    Manage downstream MCP servers and registry
+  cwc login [flags]    Re-authorize; --manual-oauth for a manual callback
+  cwc logout [flags]   Revoke this workstation session and remove local credentials
 
-	Security defaults: filesystem reads are restricted to --root values and all
-		filesystem writes, shell execution, screenshots, accessibility reads, and input are disabled unless
-		their capability flag is explicitly provided. Desktop screenshots and input are
-		separately gated by --allow-screen, --allow-accessibility, and --allow-computer-use.
+Maintenance:
+  cwc update           Verified atomic update (Android applies by default)
+  cwc rollback         Review or restore the verified previous binary
+  cwc install-local    Review/apply a local binary with verified rollback backup
+  cwc version          Print version
+
+Advanced / server:
+  cwc agent [flags]    Connect outbound to a relay (unattended)
+  cwc agent setup      Create agent config and optional user unit
+  cwc local [flags]    Run MCP over stdio on this machine
+  cwc serve [flags]    Run direct Streamable HTTP MCP on this machine
+  cwc relay [flags]    Run the public relay/MCP gateway
+  cwc relay setup      Create relay config and one-time setup token
+  cwc relay install    Review or apply a checksum-verified binary install
+  cwc token            Generate a strong random token
+
+Compatibility: chat-with-cli remains available. The ui and menu subcommands
+open the dashboard and the legacy text menu respectively.
+
+Security defaults: filesystem reads are restricted to --root values. Writes,
+shell commands, screenshots, accessibility reads and input require explicit
+capabilities. Desktop access uses --allow-screen, --allow-accessibility,
+and --allow-computer-use.
 `)
 }
 
@@ -743,6 +748,8 @@ func writePrivateCredential(path, value string) error {
 
 func runRelay(args []string) error {
 	fs := flag.NewFlagSet("relay", flag.ContinueOnError)
+	var bench relayWorkbenchOptions
+	bench.flags(fs)
 	listen := fs.String("listen", "127.0.0.1:8765", "HTTP listen address")
 	mode := fs.String("instance-mode", oauthserver.ModePrivate, "instance mode: private or public")
 	clientToken := fs.String("client-token", "", "legacy single-tenant MCP bearer token; grants access to every registered legacy device")
@@ -776,6 +783,7 @@ func runRelay(args []string) error {
 	if err != nil {
 		return fmt.Errorf("load relay config: %w", err)
 	}
+	bench.read(fs, values)
 	if !flagWasSet(fs, "listen") {
 		*listen = values.String(*listen, "relay.listen")
 	}
@@ -914,6 +922,9 @@ func runRelay(args []string) error {
 			return fmt.Errorf("read owner password file: %w", err)
 		}
 	}
+	if err := bench.validate(strings.ToLower(strings.TrimSpace(*mode)), strings.TrimSpace(*publicURL)); err != nil {
+		return err
+	}
 	oauthEnabled := strings.TrimSpace(*publicURL) != ""
 	if !oauthEnabled && *clientToken == "" {
 		return fmt.Errorf("relay requires --public-url for OAuth or a legacy --client-token")
@@ -991,11 +1002,16 @@ func runRelay(args []string) error {
 			status := broker.DeviceStatuses()
 			out := make(map[string]oauthserver.DeviceStatus, len(status))
 			for name, value := range status {
-				out[name] = oauthserver.DeviceStatus{Device: value.Device, Online: value.Online, ConnectedAt: value.ConnectedAt, LastSeen: value.LastSeen, InFlight: value.InFlight, Capabilities: value.Capabilities}
+				out[name] = oauthserver.DeviceStatus{ConnectionID: value.ConnectionID, Device: value.Device, Online: value.Online, ConnectedAt: value.ConnectedAt, LastSeen: value.LastSeen, InFlight: value.InFlight, Capabilities: value.Capabilities}
 			}
 			return out
 		})
 		oauth.RegisterRoutes(mux)
+		if bench.enabled() {
+			if err := oauth.RegisterWorkbenchPilot(mux, broker, oauthserver.WorkbenchPilotConfig{Terminal: bench.terminal, Desktop: bench.desktop}); err != nil {
+				return err
+			}
+		}
 		var accountHandler http.Handler = mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 			userID, _ := authzctx.UserID(r.Context())
 			return mcpserver.New(relayAccountCaller{Broker: broker, OAuth: oauth, UserID: userID})
@@ -1274,6 +1290,7 @@ func runAgent(args []string) error {
 
 func runAgentCommand(command string, args []string) error {
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	enrollWorkbench := addWorkbenchAgentFlags(fs)
 	roots, profile, allowFileWrite, allowExec, execSandbox, allowScreen, allowAccessibility, allowComputer, computerPersist, stateDir, killSwitchPath, maxActiveTasks := addEngineFlags(fs)
 	relayURL := fs.String("relay", defaultPublicRelayURL, "relay base URL (defaults to the community public Relay)")
 	deviceDefault, _ := os.Hostname()
@@ -1460,6 +1477,9 @@ func runAgentCommand(command string, args []string) error {
 	audit := newToolAudit(os.Stderr)
 	audit.printInventory(*approvalMode, eng.Config())
 	client := &agent.Client{Engine: eng, URL: *relayURL, Device: *device, DeviceID: *deviceID, Token: *token, Identity: deviceIdentity, DebugConnect: *debug}
+	if err := enrollWorkbench(client, *approvalMode); err != nil {
+		return err
+	}
 	client.OnToolCall = audit.observe
 	if *approvalMode == approvalAsk {
 		approver, closer, err := newTTYRequestApprover()

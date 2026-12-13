@@ -16,13 +16,13 @@ import (
 func runMCP(args []string) error {
 	path := mcpgateway.DefaultPath()
 	if len(args) == 0 {
-		return errors.New("usage: chat-with-cli mcp list|add|remove|enable|disable|expose|hide|test")
+		return errors.New("usage: cwc mcp list|add|remove|enable|disable|expose|hide|test")
 	}
 	command := args[0]
 	rest := args[1:]
 	if command == "test" {
 		if len(rest) != 1 {
-			return errors.New("usage: chat-with-cli mcp test <id>")
+			return errors.New("usage: cwc mcp test <id>")
 		}
 		m := mcpgateway.New(path)
 		defer m.Close()
@@ -42,7 +42,7 @@ func runMCP(args []string) error {
 	switch command {
 	case "list":
 		if len(rest) != 0 {
-			return errors.New("usage: chat-with-cli mcp list")
+			return errors.New("usage: cwc mcp list")
 		}
 		if len(registry.Servers) == 0 {
 			fmt.Println("No downstream MCP servers configured.")
@@ -55,7 +55,7 @@ func runMCP(args []string) error {
 		return nil
 	case "add":
 		if len(rest) < 3 {
-			return errors.New("usage: chat-with-cli mcp add <id> stdio <executable> [args...] | <id> http <URL>")
+			return errors.New("usage: cwc mcp add <id> stdio <executable> [args...] | <id> http <URL>")
 		}
 		id := rest[0]
 		if _, ok := registry.Servers[id]; ok {
@@ -76,7 +76,7 @@ func runMCP(args []string) error {
 		registry.Servers[id] = cfg
 	case "remove", "enable", "disable", "expose", "hide":
 		if len(rest) != 1 {
-			return fmt.Errorf("usage: chat-with-cli mcp %s <id>", command)
+			return fmt.Errorf("usage: cwc mcp %s <id>", command)
 		}
 		id := rest[0]
 		cfg, ok := registry.Servers[id]

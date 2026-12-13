@@ -83,7 +83,7 @@ if ($task) {
     }
 }
 # Check foreground Agent/connect sessions as well, not just the scheduled task.
-$running = Get-CimInstance Win32_Process -Filter "Name = 'chat-with-cli.exe'" -ErrorAction Stop | Where-Object {
+$running = Get-CimInstance Win32_Process -Filter "Name = 'chat-with-cli.exe' OR Name = 'cwc.exe'" -ErrorAction Stop | Where-Object {
     $_.CommandLine -match '(?i)^\s*(?:"[^"]+"|\S+)\s+(agent|connect)(?:\s|$)' -and
     $_.CommandLine -notmatch '(?i)^\s*(?:"[^"]+"|\S+)\s+agent\s+setup(?:\s|$)'
 }
@@ -112,5 +112,5 @@ if ((Get-ScheduledTask -TaskName $name).State -ne 'Running') { throw 'Agent exit
 }
 
 func readNativeAgentLogs(_ string, _ int) []string {
-	return []string{"Windows Agent runs in Task Scheduler. For startup diagnostics inspect Task Scheduler history or run chat-with-cli connect in foreground.", "Tool calls are available in the Audit view (g)."}
+	return []string{"Windows Agent runs in Task Scheduler. For startup diagnostics inspect Task Scheduler history or run cwc connect in foreground.", "Tool calls are available in the Audit view (g)."}
 }

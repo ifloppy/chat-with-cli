@@ -2,7 +2,7 @@
 
 ## Terminal controls
 
-Run `chat-with-cli` or `chat-with-cli ui` from a real TTY for the new Bubble Tea
+Run `cwc` in a real TTY for the workstation
 dashboard. Use Tab or 1–5 to switch pages, `q` to quit, and `r` to refresh.
 In **MCP Servers**, `j/k` selects a server, `a` adds one, `e` toggles enabled,
 `x` toggles exposure, and `d` requests deletion confirmation.
@@ -15,18 +15,18 @@ and `r` to refresh. Logs normally refresh every second without leaving TUI.
 Existing foreground Agents are visible through their audit events, but their
 old terminal stderr cannot be retrospectively captured.
 
-Press `c` to start a background Agent through `systemd-run --user`; the
-TUI stays on screen and new Agent runtime logs appear in Logs. If an Agent
-user service is already installed, `c` starts that service instead. Existing
-foreground Agent processes are detected and block accidental duplicate starts.
-The Agent uses the *configured* permission profile; TUI does not silently
-escalate permissions. `o` opens the existing interactive setup/OAuth menu,
-and `s` starts an installed user unit after confirmation.
+On Dashboard, **Enter** opens setup on a new workstation, requests sign-in
+and background startup when configured, or opens logs when already running.
+`o` goes directly to settings. Saving alone never launches an Agent. Use `m`
+for manual sign-in and startup, or `c` to retry normal startup.
 
-The current control center does not yet use a dedicated Agent IPC socket or
-allow interactive approval prompts through the TUI itself. If OAuth needs
-initial browser approval or a credential must be renewed, use the existing
-setup/login flow before starting the background Agent.
+Linux uses an installed systemd user unit if present, otherwise a transient
+user unit. Windows uses Task Scheduler and Android uses the native Agent.
+Existing local Agent detection prevents accidental duplicate launches; it
+does not verify the Relay connection. The background Agent uses the configured
+permission profile. For an interactive approval prompt instead, use
+`cwc connect` in a foreground terminal. Legacy `ui` and `menu`
+subcommands remain available.
 
 Quitting the TUI never stops an already running Agent. The installed systemd
 user service is still managed with `systemctl --user`.
@@ -38,15 +38,15 @@ The Gateway reads `$XDG_CONFIG_HOME/chat-with-cli/mcp.json` (normally
 a regular file. An Agent using `--config` reads `mcp.json` alongside that config.
 
 ```sh
-chat-with-cli mcp add playwright stdio npx -y @playwright/mcp
-chat-with-cli mcp add local-tools http http://127.0.0.1:3000/mcp
-chat-with-cli mcp list
-chat-with-cli mcp test playwright
-chat-with-cli mcp hide playwright
-chat-with-cli mcp expose playwright
-chat-with-cli mcp disable playwright
-chat-with-cli mcp enable playwright
-chat-with-cli mcp remove playwright
+cwc mcp add playwright stdio npx -y @playwright/mcp
+cwc mcp add local-tools http http://127.0.0.1:3000/mcp
+cwc mcp list
+cwc mcp test playwright
+cwc mcp hide playwright
+cwc mcp expose playwright
+cwc mcp disable playwright
+cwc mcp enable playwright
+cwc mcp remove playwright
 ```
 
 The CLI deliberately passes command arguments as separate argv entries rather

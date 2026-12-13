@@ -73,7 +73,7 @@ func runInstallLocal(args []string) error {
 	if err := releaseinstall.Install(target, backup, bytes); err != nil {
 		return err
 	}
-	fmt.Printf("Installed %s; restore with: chat-with-cli rollback --binary %s --apply\n", filepath.Base(target), target)
+	fmt.Printf("Installed %s; restore with: cwc rollback --binary %s --apply\n", filepath.Base(target), target)
 	fmt.Println("Active Agent and Relay processes were NOT restarted.")
 	return nil
 }

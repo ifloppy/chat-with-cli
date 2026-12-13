@@ -16,12 +16,12 @@ Generate setup configuration with `--instance-mode public`, start the Relay,
 and finish `/setup` while holding the local one-time setup token:
 
 ```bash
-chat-with-cli relay setup \
+cwc relay setup \
   --config /etc/chat-with-cli/config.toml \
   --state-dir /var/lib/chat-with-cli \
   --public-url https://cli.example.com \
   --instance-mode public
-chat-with-cli relay --config /etc/chat-with-cli/config.toml
+cwc relay --config /etc/chat-with-cli/config.toml
 ```
 
 Registration is held closed while first-run setup is pending. The setup form

@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/ifloppy/chat-with-cli/internal/config"
 	"github.com/ifloppy/chat-with-cli/internal/mcpgateway"
+	"github.com/ifloppy/chat-with-cli/internal/oauthclient"
 	"github.com/mattn/go-runewidth"
 )
 
@@ -64,8 +65,7 @@ type Model struct {
 
 func New(configPath string) *Model {
 	if configPath == "" {
-		dir, _ := os.UserConfigDir()
-		configPath = filepath.Join(dir, "chat-with-cli", "config.toml")
+		configPath = oauthclient.DefaultConfigPath()
 	}
 	input := textinput.New()
 	input.Prompt = ""
@@ -122,6 +122,31 @@ func (m *Model) Init() tea.Cmd {
 	return tea.Batch(readSnapshot(m.configPath, m.path), refreshCmd())
 }
 
+func (m *Model) agentRunning() bool {
+	return m.data.agentProcess || strings.HasPrefix(m.data.service, "running")
+}
+
+func (m *Model) configured() bool {
+	return m.data.config != nil && m.data.config.String("", "agent.identity") != ""
+}
+
+// Enter on Dashboard only offers the next applicable step. Finishing setup
+// never implicitly authorizes a device or launches a background process.
+func (m *Model) dashboardAction() (key, label string) {
+	switch {
+	case m.startingAgent:
+		return "", "Starting Agent..."
+	case !m.initialized:
+		return "", "Checking workstation..."
+	case m.agentRunning():
+		return "l", "Enter  View logs"
+	case !m.configured():
+		return "o", "Enter  Set up this workstation"
+	default:
+		return "c", "Enter  Start background Agent"
+	}
+}
+
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -150,7 +175,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case managedAuthorizationMsg:
 		if v.err != nil {
 			m.startingAgent = false
-			m.notice = "Authorization failed. Press c to retry or o to edit settings / use manual OAuth."
+			m.notice = "Sign-in failed. c Retry   m Manual login   o Settings"
 			return m, readSnapshot(m.configPath, m.path)
 		}
 		m.notice = "Starting managed Agent in background..."
@@ -164,7 +189,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.logMode = 0
 			}
 		}
-		if v.err != nil {
+		if v.action == "Workstation setup" {
+			if v.err != nil {
+				m.notice = "Setup failed. Press o to retry."
+			} else {
+				m.notice = "Settings saved. No Agent was started by setup."
+			}
+		} else if v.err != nil {
 			m.notice = v.action + ": " + v.err.Error()
 		} else if v.action == "Managed Agent start" {
 			m.notice = "Managed Agent launch requested; open Logs to verify authentication and connection."
@@ -208,6 +239,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.confirmDelete = false
 			return m, readSnapshot(m.configPath, m.path)
 		}
+		if key == "enter" && m.page == 0 {
+			key, _ = m.dashboardAction()
+		}
 		switch key {
 		case "ctrl+c", "q":
 			return m, tea.Quit
@@ -247,17 +281,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.page == 1 && len(m.data.registry.Servers) > 0 {
 				m.confirmDelete = true
 			}
-		case "c", "C":
+		case "c", "C", "m":
 			if m.startingAgent {
 				m.notice = "Agent startup already in progress."
 				return m, nil
 			}
-			if m.data.agentProcess || strings.HasPrefix(m.data.service, "running") {
+			if m.agentRunning() {
 				m.notice = "An Agent is already running. See Logs -> g for recent tool calls."
 				return m, nil
 			}
-			if m.data.config == nil || m.data.config.String("", "agent.identity") == "" {
-				m.notice = "Configure a workstation first: press o to open the setup menu."
+			if !m.configured() {
+				m.notice = "Press o to configure this workstation first."
 				return m, nil
 			}
 			binary, err := os.Executable()
@@ -267,11 +301,27 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.startingAgent = true
 			m.notice = "Checking OAuth authorization..."
-			return m, tea.ExecProcess(exec.Command(binary, "login", "--ensure", "--config", m.configPath), func(err error) tea.Msg {
+			args := []string{"login", "--ensure", "--config", m.configPath}
+			if key == "m" {
+				args = append(args, "--manual-oauth")
+			}
+			return m, tea.ExecProcess(exec.Command(binary, args...), func(err error) tea.Msg {
 				return managedAuthorizationMsg{err: err, binary: binary}
 			})
 		case "o":
-			return m, tea.ExecProcess(exec.Command(os.Args[0], "menu"), func(err error) tea.Msg { return commandDoneMsg{action: "Setup menu", err: err} })
+			if m.startingAgent {
+				m.notice = "Wait for Agent startup before editing settings."
+				return m, nil
+			}
+			binary, err := os.Executable()
+			if err != nil {
+				m.notice = err.Error()
+				return m, nil
+			}
+			setup := exec.Command(binary, "agent", "setup", "--interactive", "--config", m.configPath)
+			return m, tea.ExecProcess(setup, func(err error) tea.Msg {
+				return commandDoneMsg{action: "Workstation setup", err: err}
+			})
 		case "s":
 			if nativeAgentBackend {
 				m.notice = "No systemd on this platform; use c to start the managed Agent."
@@ -281,7 +331,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.notice = "Systemd user service is not installed; press o for setup."
 				return m, nil
 			}
-			if m.data.agentProcess || strings.HasPrefix(m.data.service, "running") {
+			if m.agentRunning() {
 				m.notice = "An Agent/CLI process is already active."
 				return m, nil
 			}
@@ -506,15 +556,14 @@ func (m *Model) View() tea.View {
 			}
 		}
 		fmt.Fprintf(&b, "  Gateway exposure  %d enabled\n\n", active)
-		b.WriteString("  c Start background Agent (TUI stays open)   o Setup menu\n")
-		if !nativeAgentBackend {
-			b.WriteString("  s Start installed user service (asks confirmation)\n")
+		key, label := m.dashboardAction()
+		fmt.Fprintf(&b, "  %s\n", label)
+		if key == "c" {
+			b.WriteString("  m Manual sign-in + start   o Edit settings\n")
+		} else if key == "l" {
+			b.WriteString("  o Edit settings for the next start\n")
 		}
-		b.WriteString("  l Logs: runtime + tool audit, refreshes every second\n")
-		b.WriteString("  The TUI is detachable: q quits the UI, not the Agent.\n")
-		if m.confirmServiceStart {
-			b.WriteString("  Start chat-with-cli-agent.service? Press y to confirm.\n")
-		}
+		b.WriteString("  Quitting the dashboard does not stop the Agent.\n")
 	case 1:
 		b.WriteString("  ID                      TRANSPORT          ENABLED  EXPOSED\n")
 		ids := mcpgateway.ServerIDs(m.data.registry)
@@ -561,10 +610,10 @@ func (m *Model) View() tea.View {
 			fmt.Fprintf(&b, "  %s\n", truncate(sanitizeTerminalLog(line), width-5))
 		}
 	case 3:
-		b.WriteString("  Agent settings are stored in the existing config.toml.\n")
+		b.WriteString("  o Open workstation settings\n")
+		b.WriteString("  Configuration: " + m.configPath + "\n")
 		b.WriteString("  MCP registry: " + m.path + "\n")
-		b.WriteString("  Existing advanced setup: chat-with-cli menu\n")
-		b.WriteString("  CLI alternative: chat-with-cli mcp list|add|enable|disable|remove\n")
+		b.WriteString("  CLI alternative: cwc mcp list|add|enable|disable|remove\n")
 		if nativeAgentBackend {
 			b.WriteString("  Service management: native Agent backend (no systemd)\n")
 		} else {
@@ -575,14 +624,17 @@ func (m *Model) View() tea.View {
 		b.WriteString("  j / k         Select server       r     Refresh\n")
 		b.WriteString("  q             Quit TUI only       Ctrl+C Quit\n")
 		b.WriteString("  a / e / x / d Add / toggle / expose / delete MCP entry\n\n")
-		b.WriteString("  c Start background Agent without leaving TUI, o Setup menu\n")
+		b.WriteString("  Enter Next dashboard action   o Workstation settings\n")
+		b.WriteString("  c Start background Agent      m Manual sign-in + start\n")
 		b.WriteString("  l Logs page, g Switch runtime/audit, f Pause/resume log refresh\n")
-		if !nativeAgentBackend {
+		if !nativeAgentBackend && m.data.serviceInstalled {
 			b.WriteString("  s Start installed user service with confirmation\n")
 		}
 		b.WriteString("  Foreground process detection does NOT verify network connectivity.\n")
 	}
-	if m.notice != "" {
+	if m.confirmServiceStart {
+		b.WriteString("\n  Start chat-with-cli-agent.service? Press y to confirm.\n")
+	} else if m.notice != "" {
 		b.WriteString("\n\x1b[33m  " + truncate(m.notice, width-4) + "\x1b[0m\n")
 	}
 	b.WriteString("\n" + strings.Repeat("─", min(width, 110)) + "\n")

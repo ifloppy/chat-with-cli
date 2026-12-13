@@ -35,7 +35,10 @@ jobs:
           go build -o "$RUNNER_TEMP/cwc-new" ./cmd/chat-with-cli
           python3 scripts/compat_matrix.py "$RUNNER_TEMP/cwc-old" "$RUNNER_TEMP/cwc-new"
       - name: Build
-        run: go build -trimpath ./cmd/chat-with-cli
+        run: |
+          make build
+          ./cwc --help
+          test "$(./cwc version)" = "$(./chat-with-cli version)"
 
   windows-smoke:
     runs-on: windows-latest
@@ -55,5 +58,8 @@ jobs:
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'install-windows.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
           if ($errors.Count -gt 0) { $errors | Format-List; exit 1 }
+      - name: Check installer prompts and cwc command launcher offline
+        shell: powershell
+        run: ./scripts/test-install-windows.ps1
       - name: Windows native smoke tests
         run: go test -run '^TestWindows' ./internal/engine ./internal/securefile

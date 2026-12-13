@@ -21,8 +21,6 @@ if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitOperatingSystem) {
 $nativeArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
 if ($nativeArch -ne 'AMD64') { throw 'This installer currently targets Windows AMD64 only.' }
 if ($Foreground -and $NoStart) { throw '-Foreground and -NoStart cannot be combined.' }
-if ($Device -notmatch '^[A-Za-z0-9._-]{1,128}$') { throw 'Invalid device name. Use ASCII letters, numbers, dot, underscore or hyphen.' }
-if ($Relay -notmatch '^https://') { throw 'A HTTPS Relay is required.' }
 $InstallDir = [IO.Path]::GetFullPath($InstallDir)
 $configHome = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { $env:APPDATA }
 $config = Join-Path $configHome 'chat-with-cli\config.toml'
@@ -35,6 +33,32 @@ $repo = 'ifloppy/chat-with-cli'
 $existingConfig = Test-Path -LiteralPath $config -PathType Leaf
 # Existing configuration is not proof of completed onboarding.
 # Never overwrite device identity or permissions on a retry.
+# Windows symlinks may require additional privileges, and a hard link would
+# retain the previous executable after File.Replace. Always invoke the one
+# stable executable used by existing scheduled tasks and rollback.
+function Install-CwcLauncher {
+    param([string]$Directory, [switch]$CheckOnly)
+    $path = Join-Path $Directory 'cwc.cmd'
+    $content = '@echo off' + "`r`n" + '"%~dp0chat-with-cli.exe" %*' + "`r`n" + 'exit /b %errorlevel%' + "`r`n"
+    foreach ($other in @('cwc.exe','cwc.com','cwc.bat','cwc.ps1')) {
+        if (Test-Path -LiteralPath (Join-Path $Directory $other)) {
+            throw "Another cwc command exists in the installation directory: $other. Choose a different -InstallDir."
+        }
+    }
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if ($item) {
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $item.Length -ne $content.Length -or [IO.File]::ReadAllText($path) -cne $content) {
+            throw "Refusing to overwrite an unrelated command: $path"
+        }
+        return
+    }
+    if ($CheckOnly) { return }
+    $bytes = [Text.Encoding]::ASCII.GetBytes($content)
+    $stream = [IO.File]::Open($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+    try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+}
+
 function Add-CwcPath {
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     $parts = @($userPath -split ';' | Where-Object { $_ })
@@ -63,6 +87,76 @@ function Confirm-Checksum {
         throw "SHA256 mismatch for $Name."
     }
 }
+# Decide before downloading, changing PATH or stopping an existing Agent.
+function Get-CwcInstallChoice {
+    if ($Yes) { return 'resume' }
+    $prompt = if ($existingConfig) {
+        'Resume [Enter], edit settings [E], manual sign-in [M], or cancel [N]'
+    } else {
+        'Install [Enter], manual sign-in [M], or cancel [N]'
+    }
+    while ($true) {
+        $reply = Read-Host $prompt
+        if ($null -eq $reply) { return 'cancel' }
+        switch -Regex ($reply.Trim()) {
+            '^($|y|yes|r|resume)$' { return 'resume' }
+            '^(e|edit)$' { if ($existingConfig) { return 'edit' } }
+            '^(m|manual)$' { return 'manual' }
+            '^(n|no|c|cancel|q|quit)$' { return 'cancel' }
+        }
+        Write-Warning 'Choose one of the listed options, or press N to cancel.'
+    }
+}
+
+# Keep the verified binary in place while the user corrects a failed step.
+# Relay, root and permissions are only reconfigured on an explicit edit.
+function Invoke-CwcOnboarding {
+    param([ValidateSet('resume','manual','edit')][string]$Choice)
+    $step = if ($Choice -eq 'edit') { 'edit' } elseif ($existingConfig) { 'login' } else { 'setup' }
+    $manual = $ManualOAuth -or $Choice -eq 'manual'
+    $renew = [bool]$LoginAgain
+    while ($true) {
+        try {
+            if ($step -eq 'setup') {
+                Write-Host '[2/3] Creating the workstation...'
+                New-Item -ItemType Directory -Force -Path $Workspace | Out-Null
+                Invoke-Cwc @('agent','setup','--config',$config,'--relay',$Relay,'--device',$Device,'--root',$Workspace,'--profile','read-write','--exec-sandbox','none') | Out-Host
+            } elseif ($step -eq 'edit') {
+                Write-Host '[2/3] Reviewing workstation settings...'
+                Invoke-Cwc @('agent','setup','--interactive','--config',$config) | Out-Host
+                $renew = $true
+            }
+            $step = 'login'
+            $loginArgs = @('login','--config',$config)
+            if (-not $renew) { $loginArgs += '--ensure' }
+            if ($manual) {
+                Write-Host '[3/3] Sign in if prompted. Copy the final callback URL back into this window.'
+                $loginArgs += '--manual-oauth'
+            } else {
+                Write-Host '[3/3] Checking sign-in. If the browser does not open, use the URL shown below.'
+            }
+            Invoke-Cwc $loginArgs | Out-Host
+            return $manual
+        } catch {
+            if ($Yes) { throw }
+            Write-Warning $_
+            if ($step -eq 'login') {
+                $retry = Read-Host 'Sign-in failed. Browser [B], manual [M], edit settings [E], retry [R], or quit [Enter]'
+            } else {
+                $retry = Read-Host 'Setup failed. Retry [R], edit settings [E], or quit [Enter]'
+            }
+            switch -Regex ($retry) {
+                '^(r|retry)$' {}
+                '^(e|edit)$' { $step = 'edit' }
+                '^(m|manual)$' { if ($step -ne 'login') { throw }; $manual = $true }
+                '^(b|browser)$' { if ($step -ne 'login') { throw }; $manual = $false }
+                default { throw }
+            }
+        }
+    }
+}
+
+Write-Host "Command:      cwc  (also available as chat-with-cli)"
 Write-Host "Install path: $exe"
 Write-Host "Config:       $config"
 if ($existingConfig) {
@@ -72,20 +166,27 @@ if ($existingConfig) {
     }
 }
 else {
+    if ($Relay -notmatch '^https://') { throw 'A HTTPS Relay is required.' }
+    while ($Device -notmatch '^[A-Za-z0-9._-]{1,128}$') {
+        if ($Yes) { throw 'Invalid device name. Use -Device with ASCII letters, numbers, dot, underscore or hyphen.' }
+        $Device = Read-Host 'Choose a device name (ASCII letters, digits, dot, underscore or hyphen; Enter cancels)'
+        if (-not $Device) { Write-Host 'Cancelled.'; return }
+    }
     Write-Host "Relay:        $Relay"
     Write-Host "Device:       $Device"
     Write-Host "Workspace:    $Workspace"
     Write-Host 'New device profile: read-write (shell, file tools and MCP management; no extra shell sandbox).'
 }
 if ($Foreground) { Write-Host 'Startup: interactive local approvals.' }
+elseif ($NoStart) { Write-Host 'Startup: none. This run will not register or start a task.' }
 else { Write-Host "Startup: signed-in user scheduled task ($ApprovalMode), no elevation." }
-if ($ApprovalMode -eq 'allow-all' -and -not $Foreground) {
+if ($ApprovalMode -eq 'allow-all' -and -not $Foreground -and -not $NoStart) {
     Write-Warning 'Allow-all grants the authenticated remote controller all supported operations as this OS user.'
 }
-if (-not $Yes) {
-    $reply = Read-Host 'Continue? [Y/n]'
-    if ($reply -notin @('','y','Y','yes','YES')) { Write-Host 'Cancelled.'; return }
-}
+$choice = Get-CwcInstallChoice
+if ($choice -eq 'cancel') { Write-Host 'Cancelled; nothing changed.'; return }
+Install-CwcLauncher -Directory $InstallDir -CheckOnly
+Write-Host '[1/3] Preparing and verifying the Windows executable...'
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('cwc-install-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $temp | Out-Null
 $staged = Join-Path $temp $assetName
@@ -113,7 +214,7 @@ try {
         $headers = @{ 'User-Agent' = 'Chat-With-CLI-Windows-Installer'; 'Accept' = 'application/vnd.github+json' }
         $api = "https://api.github.com/repos/$repo/releases"
         if ($Version -eq 'latest') {
-            $releases = @(Invoke-RestMethod -Uri "${api}?per_page=30" -Headers $headers)
+            $releases = Invoke-RestMethod -Uri "${api}?per_page=30" -Headers $headers
             $release = $releases | Where-Object {
                 -not $_.draft -and ($_.assets.name -contains $assetName) -and ($_.assets.name -contains 'SHA256SUMS')
             } | Select-Object -First 1
@@ -180,42 +281,14 @@ try {
             } finally { Remove-Item -LiteralPath $next -Force -ErrorAction SilentlyContinue }
         }
     } else { Copy-Item -LiteralPath $staged -Destination $exe; $replaced = $true }
+    Install-CwcLauncher -Directory $InstallDir
     Add-CwcPath
-    if ($existingConfig -and -not $Yes) {
-        $choice = Read-Host 'Resume existing setup [R], edit workstation settings [E], or cancel [C] (default R)'
-        switch -Regex ($choice) {
-            '^(e|edit)$' { Invoke-Cwc @('agent','setup','--interactive','--config',$config); $LoginAgain = $true }
-            '^(c|cancel)$' { return }
-            '^($|r|resume)$' {}
-            default { throw 'Unknown choice. Run the installer again to resume.' }
-        }
-    }
-    if (-not $existingConfig) {
-        New-Item -ItemType Directory -Force -Path $Workspace | Out-Null
-        Invoke-Cwc @('agent','setup','--config',$config,'--relay',$Relay,'--device',$Device,'--root',$Workspace,'--profile','read-write','--exec-sandbox','none')
-    }
-    # Authorize the configured resource, not merely the existence of a credential file.
-    $loginArgs = @('login','--config',$config)
-    if (-not $LoginAgain) { $loginArgs += '--ensure' }
-    if ($ManualOAuth) { $loginArgs += '--manual-oauth' }
-    while ($true) {
-            try { Invoke-Cwc $loginArgs; break }
-            catch {
-                Write-Warning $_
-                if ($Yes) { throw }
-                $retry = Read-Host 'OAuth failed. Retry [R], manual OAuth [M], edit settings [E], or exit and resume later [Q] (default Q)'
-                switch -Regex ($retry) {
-                    '^(r|retry)$' {}
-                    '^(m|manual)$' { $ManualOAuth = $true; if ($loginArgs -notcontains '--manual-oauth') { $loginArgs += '--manual-oauth' } }
-                    '^(e|edit)$' { Invoke-Cwc @('agent','setup','--interactive','--config',$config) }
-                    default { throw }
-                }
-            }
-        }
+    if ($existingConfig -and $choice -ne 'edit') { Write-Host '[2/3] Reusing the existing workstation.' }
+    $useManual = Invoke-CwcOnboarding -Choice $choice
     if ($Foreground) {
         $success = $true
         $connectArgs = @('connect','--config',$config,'--approval-mode=ask')
-        if ($ManualOAuth) { $connectArgs += '--manual-oauth' }
+        if ($useManual) { $connectArgs += '--manual-oauth' }
         Invoke-Cwc $connectArgs
         return
     }
@@ -243,6 +316,7 @@ try {
     Write-Host "Start: Start-ScheduledTask -TaskName '$taskName'"
 } finally {
     if (-not $success) {
+        Write-Warning 'Installation did not finish. Run this installer again to resume with any saved settings.'
         try {
             if ($taskRegistered -or $stopped) {
                 Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue

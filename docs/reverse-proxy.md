@@ -40,7 +40,7 @@ location / {
 ```
 
 Do not copy these snippets without restricting the host, firewall, service
-account, and proxy trust boundary. Run `chat-with-cli doctor --relay
+account, and proxy trust boundary. Run `cwc doctor --relay
 https://cli.example.com --device-id ...` after deployment.
 
 ## CDN caching

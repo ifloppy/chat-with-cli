@@ -1,8 +1,7 @@
 # Local version and release workflow
 
-This project is intentionally kept unreleased while the public Relay and
-client experience are being developed. Version state is still explicit and
-reproducible:
+The project publishes early alpha builds as GitHub prereleases. Version
+state is explicit and reproducible:
 
 1. `VERSION` is the human-maintained candidate version.
 2. `internal/version/version.go` contains the same safe fallback for source
@@ -12,8 +11,8 @@ reproducible:
 4. `make build VERSION=0.1.0-alpha.6` stamps a local candidate without
    changing source. `make check` runs tests, vet, and whitespace checks.
 
-Before a future release, update `VERSION`, update the fallback in
-`internal/version/version.go`, add a dated entry to the changelog, run
+Before each release, update `VERSION`, update the fallback in
+`internal/version/version.go`, add a dated entry to [the changelog](../CHANGELOG.md), run
 `make check`, and create a signed/tagged commit. Do not publish a release or
 enable an installer channel until the release artifacts and `SHA256SUMS` have
 been built and reviewed.

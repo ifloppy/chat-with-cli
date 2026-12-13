@@ -10,8 +10,12 @@ capability profile and expand it only when the task needs it.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ifloppy/chat-with-cli/main/install.sh | sh
-chat-with-cli ui
 ```
+
+Run the launch command printed by the installer (`cwc`, or the full
+path when necessary). On Dashboard press **Enter** to configure, then **Enter**
+to sign in and start the background Agent. Use `m` for manual sign-in and start,
+`o` to edit settings, or `q` to leave the dashboard without stopping the Agent.
 
 The interactive terminal hub defaults to the community public Relay at
 `https://chat-with-cli.iruanp.com`. Choose a private Relay in the first prompt
@@ -22,13 +26,13 @@ verifies the downloaded binary with `SHA256SUMS`, installs it under
 For a scripted setup:
 
 ```bash
-chat-with-cli agent setup \
+cwc agent setup \
   --relay https://chat-with-cli.iruanp.com \
   --root "$HOME/project" \
   --profile read-only \
   --install-systemd
-chat-with-cli connect
-chat-with-cli doctor
+cwc connect
+cwc doctor
 ```
 
 Review the generated unit and enable it only after OAuth succeeds:
@@ -102,8 +106,8 @@ considered ad blocking; empty placements collapse instead of blocking access.
 Relevant Relay options are available on `relay` and `relay setup`:
 
 ```bash
-chat-with-cli relay --help
-chat-with-cli relay setup --help
+cwc relay --help
+cwc relay setup --help
 ```
 
 The public, non-secret configuration is also available at

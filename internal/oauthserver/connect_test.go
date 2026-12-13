@@ -33,7 +33,7 @@ func TestConnectPlatformAndMCPGuides(t *testing.T) {
 		return html.UnescapeString(rr.Body.String())
 	}
 	body := page()
-	for _, text := range []string{"id=\"linux\"", "id=\"windows\"", "id=\"android\"", "id=\"macos\"", "pkg install -y curl coreutils", "chat-with-cli connect --manual-oauth", "Not natively supported", "Advanced settings", "Developer mode", "Add custom MCP server", "OAuth 2.0", "Streamable HTTP", "https://relay.example/mcp", "Claude", "codex mcp add", "This Relay does not host a Windows package.", "Public Relay warning"} {
+	for _, text := range []string{"id=\"linux\"", "id=\"windows\"", "id=\"android\"", "id=\"macos\"", "pkg install -y curl coreutils", `cwc_bin="$HOME/.local/bin/cwc"`, `cwc_bin="$HOME/.local/bin/chat-with-cli"`, "cwc_bin=cwc", "cwc_bin=chat-with-cli", `"$cwc_bin" connect --manual-oauth`, "Not natively supported", "Advanced settings", "Developer mode", "Add custom MCP server", "OAuth 2.0", "Streamable HTTP", "https://relay.example/mcp", "Claude", "codex mcp add", "This Relay does not host a Windows package.", "Public Relay warning"} {
 		if !strings.Contains(body, text) {
 			t.Errorf("missing guide content %q", text)
 		}

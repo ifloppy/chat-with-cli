@@ -123,7 +123,7 @@ func (s *Server) BeginDeviceCall(ctx context.Context, route, method string) (con
 	}
 	now := time.Now()
 	s.mu.Lock()
-	if !s.deviceToolAllowedLocked(userID, route, method, now) {
+	if !s.brokerCallAllowedLocked(ctx, userID, route, method, now) {
 		s.mu.Unlock()
 		return ctx, nil, errors.New("device or shared tool permission denied")
 	}
@@ -179,7 +179,7 @@ func (s *Server) BeginDeviceCall(ctx context.Context, route, method string) (con
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if !s.deviceToolAllowedLocked(userID, route, method, time.Now()) {
+		if !s.brokerCallAllowedLocked(ctx, userID, route, method, time.Now()) {
 			return false
 		}
 		if grantID != "" && s.deviceShares[deviceShareKey(route, userID)].ID != grantID {

@@ -9,12 +9,12 @@ resources, and optional legacy static bearer compatibility.
 Prefer the local setup-token flow:
 
 ```bash
-chat-with-cli relay setup \
+cwc relay setup \
   --config /etc/chat-with-cli/config.toml \
   --state-dir /var/lib/chat-with-cli \
   --public-url https://cli.example.com \
   --instance-mode private
-chat-with-cli relay --config /etc/chat-with-cli/config.toml
+cwc relay --config /etc/chat-with-cli/config.toml
 ```
 
 Open `/setup` only from a controlled browser while holding the token from the

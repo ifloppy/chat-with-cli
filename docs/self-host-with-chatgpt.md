@@ -22,12 +22,12 @@ Use ChatGPT for the non-secret deployment work:
    state directory.
 4. Install a reviewed systemd unit and configure Caddy/Nginx for HTTPS and
    WebSocket forwarding.
-5. Run `chat-with-cli relay setup --instance-mode private` on the VPS. Leave the
+5. Run `cwc relay setup --instance-mode private` on the VPS. Leave the
    generated setup token on the VPS in its protected 0600 file.
 6. Stop automation and have the human obtain the setup token through a trusted
    path and complete `https://<private-relay>/setup` directly in a browser.
 7. After setup succeeds, ChatGPT may resume non-secret verification such as
-   `chat-with-cli doctor`, `/health`, OAuth discovery, and service status.
+   `cwc doctor`, `/health`, OAuth discovery, and service status.
 8. Pair the workstation to the new private Relay and revoke the old public
    Relay device/token families from `/account` when migration is complete.
 

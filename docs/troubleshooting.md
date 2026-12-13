@@ -3,7 +3,7 @@
 Start with:
 
 ```bash
-chat-with-cli doctor --relay https://relay.example \
+cwc doctor --relay https://relay.example \
   --device-id <immutable-device-id>
 ```
 
@@ -47,7 +47,7 @@ loses the user's desktop bus and weakens the privilege boundary.
 
 ## State and service failures
 
-Use `chat-with-cli status` for the generated user config/unit state. Check
+Use `cwc status` for the generated user config/unit state. Check
 permissions and symlink errors in config, credentials, and state directories.
 Only one Relay process should use a state directory. Keep the current unit
 inactive until its paths, capabilities, OAuth login, and generated hardening

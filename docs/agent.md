@@ -4,7 +4,7 @@ The default config path is `~/.config/chat-with-cli/config.toml` (or
 `$XDG_CONFIG_HOME/chat-with-cli/config.toml`). Create it with:
 
 ```bash
-chat-with-cli agent setup --relay https://cli.example.com --root "$HOME/project" --device workstation
+cwc agent setup --relay https://cli.example.com --root "$HOME/project" --device workstation
 ```
 
 CLI flags override config values. Secrets belong in environment variables or
@@ -15,7 +15,7 @@ For temporary connection troubleshooting, use the built-in `--debug` flag
 with `connect` or `agent` (including Termux/Android):
 
 ```sh
-chat-with-cli connect --debug --manual-oauth --approval-mode=configured \
+cwc connect --debug --manual-oauth --approval-mode=configured \
   --profile=read-only --root="$HOME/projects"
 ```
 
@@ -109,19 +109,19 @@ credential before every brokered RPC.
 
 `agent setup` also creates a 0600 Ed25519 identity file and stores its path in
 the config. The immutable device ID is derived from that public key rather than
-chosen independently. For normal foreground use, run `chat-with-cli connect`; it
+chosen independently. For normal foreground use, run `cwc connect`; it
 refreshes credentials and automatically opens browser OAuth when credentials are
 missing, expired, or rejected by the Relay. If the Relay reports HTTP 410 because
 the device identity was permanently revoked, interactive `connect` preserves the
 retired key, generates a fresh Ed25519 identity and immutable ID, updates the
-config, and starts OAuth for the replacement identity. Explicit `chat-with-cli
+config, and starts OAuth for the replacement identity. Explicit `cwc
 login` remains available when re-authorization is desired even while the current
 credential is still valid.
 
 Headless workstations are supported without changing the Relay protocol. On
 Linux, if neither `DISPLAY` nor `WAYLAND_DISPLAY` is available, OAuth
 automatically switches to manual mode. You can also force it with
-`chat-with-cli connect --manual-oauth` or `chat-with-cli login --manual-oauth`
+`cwc connect --manual-oauth` or `cwc login --manual-oauth`
 (or `CHAT_WITH_CLI_MANUAL_OAUTH=1`). The CLI shows the one-time authorization
 URL only on the controlling TTY. Open it in a browser on any device, complete
 authorization, then copy the complete final `http://127.0.0.1:<port>/callback`
@@ -142,7 +142,7 @@ device.
 
 Immutable IDs are normalized to one lowercase canonical form across OAuth,
 Relay routes, Agent WebSockets, and the credential store. Protect both the
-identity private key and credential file. `chat-with-cli status` and `doctor`
+identity private key and credential file. `cwc status` and `doctor`
 check identity-file permissions and ID/key consistency without printing key
 material.
 
