@@ -32,6 +32,13 @@ type Engine struct {
 	privatePTY       *privatePTYLease
 	privatePTYClosed bool
 
+	// A pending desktop prompt also belongs to this Agent connection. Its
+	// cancellation is independent of the existing MCP Portal session.
+	privateDesktopMu     sync.Mutex
+	privateDesktopCancel context.CancelFunc
+	privateDesktopDone   chan struct{}
+	privateDesktopClosed bool
+
 	killSwitchStop     chan struct{}
 	killSwitchDone     chan struct{}
 	killSwitchStopOnce sync.Once
@@ -323,6 +330,9 @@ func (e *Engine) closePortalSession() error {
 }
 
 func (e *Engine) Close() error {
+	e.privateDesktopMu.Lock()
+	e.privateDesktopClosed = true
+	e.privateDesktopMu.Unlock()
 	e.privatePTYMu.Lock()
 	e.privatePTYClosed = true
 	e.privatePTYMu.Unlock()
@@ -336,12 +346,24 @@ func (e *Engine) Close() error {
 // session that authorized them. In-flight RPCs are canceled by the Agent
 // connection context; this method handles background work explicitly.
 func (e *Engine) EndRemoteSession() {
+	e.privateDesktopMu.Lock()
+	stop, done := e.privateDesktopCancel, e.privateDesktopDone
+	e.privateDesktopMu.Unlock()
+	if stop != nil {
+		stop()
+	}
 	e.tasks.StopAll(syscall.SIGKILL)
 	e.endPrivatePTY()
 	if e.gateway != nil {
 		e.gateway.Close()
 	}
 	_ = e.closePortalSession()
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+		}
+	}
 }
 
 func (e *Engine) AndroidComputerUse() bool { return e.android != nil }

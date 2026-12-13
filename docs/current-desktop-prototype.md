@@ -45,6 +45,32 @@ Each delivered frame carries a random receipt. Input needs the same owner,
 browser, device, connection and grant, plus a recent receipt for this screen;
 one concurrent refresh is tolerated. Stop does not wait on a frame request.
 
+## Local consent and stop (Linux Wayland)
+
+The optional `Engine.RequestPrivateDesktop` gate requires the local computer
+control permission, an emergency stop path, and independent private-desktop
+opt-in on an authenticated owner connection. It takes the identity and
+connection token only for signing. The Qt child receives the displayable
+challenge on a pipe, never the token, signing key or browser credentials.
+Its environment is rebuilt for the active user's own Wayland socket. The
+child requires /usr/bin/python3 with system PySide6 (Qt Core and Widgets).
+A missing helper, display, or user confirmation fails closed.
+
+Reject is initially focused. Explicit approval releases one signed answer to
+the Agent. The broker must verify it and supply a matching owner lease before
+`Open` presents the system chooser. A declined or unanswered chooser never
+produces a frame. The approval window switches to a local stop control and
+must keep reporting its visibility. Stop, close, minimize/hide, helper exit,
+two seconds without a heartbeat during sharing, or the end of the enrolled
+connection cancels the stream. The operator must also cancel the parent
+context on changes of authentication or device policy.
+
+Production integration must still reserve exclusive control (including
+against concurrent automation) before prompting, and verify on the actual
+compositor that the owner can see and use the stop button. A Qt keep-above
+hint and an exposed window do not prove physical visibility or prevent other
+programs with input control from acting as the user.
+
 ## Reproduce without a real desktop
 
 On Linux with Go dependencies cached, bubblewrap, D-Bus, PipeWire,
@@ -55,6 +81,7 @@ videotestsrc, videorate, videoscale, videoconvert, jpegenc and multipartmux):
 GOPROXY=off go test -race ./internal/ownerdesktop
 bash scripts/test-current-desktop.sh
 bash scripts/test-current-desktop.sh --browser
+bash scripts/test-current-desktop.sh --consent
 ```
 
 The script runs a race-instrumented test under a separate process, network and
@@ -72,8 +99,14 @@ HTTP adapter with a synthetic owner login connects directly to the controller.
 It does not register with the real Relay, Agent WebSocket or private OAuth.
 No real browser profile, host screen or physical input is used.
 
+The optional consent pass requires PySide6, QtTest and the Qt offscreen
+plugin. Offscreen automation is supplied only by the test binary in the
+private namespace. It exercises the real Qt buttons, signatures, the mock
+chooser, generated video, and local stop, hiding and timeout handling.
+It does not launch a live Wayland window.
+
 A passing run does **not** establish physical KWin
 consent, availability of stable serials or capture formats on a particular
 machine, behavior on lock/hotplug, or an end-to-end remote session. Those gates,
-a visible local end-session UI, and verified private ownership remain required
+real local end-session visibility, and verified private ownership remain required
 before wiring this backend to a user-facing route.

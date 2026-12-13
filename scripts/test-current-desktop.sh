@@ -12,7 +12,10 @@ case ${1:-} in
     browser=(--ro-bind "$driver" /test-driver --ro-bind "$PWD/scripts/test-current-browser.cjs" /test-browser.cjs
              --setenv CWC_CURRENT_DESKTOP_BROWSER 1 --ro-bind /etc/fonts /etc/fonts)
     ;;
-  *) echo "usage: $0 [--browser]" >&2; exit 2 ;;
+  --consent)
+    browser=(--setenv CWC_CURRENT_DESKTOP_CONSENT 1 --ro-bind /etc/fonts /etc/fonts)
+    ;;
+  *) echo "usage: $0 [--browser|--consent]" >&2; exit 2 ;;
 esac
 tmp=$(mktemp -d)
 trap 'rm -f -- "$tmp/engine.test"; rmdir "$tmp"' EXIT

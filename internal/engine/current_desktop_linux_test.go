@@ -54,13 +54,14 @@ const testPortalPath = dbus.ObjectPath("/org/freedesktop/portal/desktop/session/
 // The only display in this opt-in test is a generated video color bar.
 // The isolated bus owns a fake portal. No compositor is opened by this test.
 type currentPortalStub struct {
-	conn   *dbus.Conn
-	id     uint32
-	serial uint64
-	deny   bool
-	mu     sync.Mutex
-	files  []*os.File
-	events chan string
+	conn       *dbus.Conn
+	id         uint32
+	serial     uint64
+	deny       bool
+	mu         sync.Mutex
+	files      []*os.File
+	events     chan string
+	awaitStart chan struct{}
 }
 
 func (f *currentPortalStub) response(options map[string]dbus.Variant, code uint32, results map[string]any) (dbus.ObjectPath, *dbus.Error) {
@@ -88,6 +89,14 @@ func (f *currentPortalStub) SelectSources(session dbus.ObjectPath, opts map[stri
 	return f.response(opts, 0, nil)
 }
 func (f *currentPortalStub) Start(session dbus.ObjectPath, parent string, opts map[string]dbus.Variant) (dbus.ObjectPath, *dbus.Error) {
+	f.mu.Lock()
+	observed := f.awaitStart
+	f.awaitStart = nil
+	f.mu.Unlock()
+	if observed != nil {
+		close(observed)
+		return dbus.ObjectPath("/org/freedesktop/portal/desktop/request/waiting"), nil
+	}
 	if session != testPortalPath || f.deny {
 		return f.response(opts, 1, nil)
 	}
