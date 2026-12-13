@@ -26,6 +26,7 @@ type hostDisplaySocket struct {
 	connection, token string
 	mu                sync.Mutex
 	current           *hostDisplay
+	canceled          protocol.DesktopCancellations
 }
 
 type hostDisplay struct {
@@ -60,6 +61,7 @@ func (c *Client) hostDesktopLink(ctx context.Context, token string, owner *owner
 func (s *hostDisplaySocket) abort(grant string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.canceled.Stop(grant, time.Now().Unix())
 	if d := s.current; d != nil && d.challenge.GrantID == grant {
 		d.cancel()
 	}
@@ -85,7 +87,7 @@ func (s *hostDisplaySocket) begin(ch deviceidentity.OwnerChallenge) *hostDisplay
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.current != nil || s.parent.Err() != nil {
+	if s.current != nil || s.parent.Err() != nil || s.canceled.Blocks(ch, time.Now().Unix()) {
 		c.HostDesktop.gate.Unlock()
 		return nil
 	}

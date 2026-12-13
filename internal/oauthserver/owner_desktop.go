@@ -190,7 +190,8 @@ func (h *ownerDesktop) action(w http.ResponseWriter, r *http.Request, op protoco
 	}
 	h.mu.Lock()
 	a, g := h.current, h.pending
-	if op == protocol.DesktopStop && g != nil && g.confirmed.Load() && g.browser(r) {
+	if op == protocol.DesktopStop && g != nil && g.browser(r) &&
+		(g.confirmed.Load() || g.challenge.Purpose == deviceidentity.HostDesktop) {
 		h.pending = nil
 		h.mu.Unlock()
 		g.endDesktop()

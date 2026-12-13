@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"crypto/sha256"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -100,4 +101,38 @@ func ValidDesktopShortcut(key string) bool {
 		return true
 	}
 	return false
+}
+
+// DesktopCancellations is owned by one socket and serialized by its admission
+// lock. Stop may arrive before the approval worker, even on an ordered socket.
+// Retain at most 32 digests for the full valid confirmation window. Saturation
+// rejects new approvals temporarily instead of evicting an unexpired stop.
+type DesktopCancellations struct {
+	stopped      map[[32]byte]int64
+	blockedUntil int64
+}
+
+func (d *DesktopCancellations) Stop(grant string, now int64) {
+	if grant == "" {
+		return
+	}
+	if d.stopped == nil {
+		d.stopped = make(map[[32]byte]int64)
+	}
+	for id, until := range d.stopped {
+		if until <= now {
+			delete(d.stopped, id)
+		}
+	}
+	id := sha256.Sum256([]byte(grant))
+	if _, found := d.stopped[id]; !found && len(d.stopped) >= 32 {
+		d.blockedUntil = now + 76
+		return
+	}
+	d.stopped[id] = now + 76
+}
+
+func (d *DesktopCancellations) Blocks(c deviceidentity.OwnerChallenge, now int64) bool {
+	return c.GrantID == "" || c.ConfirmBy <= now || c.ConfirmBy > now+75 ||
+		d.blockedUntil > now || d.stopped[sha256.Sum256([]byte(c.GrantID))] > now
 }

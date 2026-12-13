@@ -41,6 +41,7 @@ type peer struct {
 	desktop        bool
 	hostGrant      string // guarded by Broker.mu; never displace a managed peer during local approval/control
 	hostUntil      int64
+	hostCanceled   protocol.DesktopCancellations
 	connectionID   string
 	device         string
 	broker         *Broker

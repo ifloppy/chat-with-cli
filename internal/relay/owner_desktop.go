@@ -67,7 +67,7 @@ func (b *Broker) reserveHostDesktop(c deviceidentity.OwnerChallenge) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	p := b.peers[c.Route]
-	if p == nil || p.desktop || p.connectionID != c.ConnectionID || p.hostUntil > time.Now().Unix() {
+	if p == nil || p.desktop || p.connectionID != c.ConnectionID || p.hostUntil > time.Now().Unix() || p.hostCanceled.Blocks(c, time.Now().Unix()) {
 		return false
 	}
 	p.hostGrant, p.hostUntil = c.GrantID, c.ExpiresAt
@@ -82,7 +82,12 @@ func (b *Broker) EndHostDesktop(c deviceidentity.OwnerChallenge) {
 	}
 	b.mu.Lock()
 	p := b.peers[c.Route]
-	if p == nil || p.desktop || p.connectionID != c.ConnectionID || p.hostGrant != c.GrantID {
+	if p == nil || p.desktop || p.connectionID != c.ConnectionID {
+		b.mu.Unlock()
+		return
+	}
+	p.hostCanceled.Stop(c.GrantID, time.Now().Unix())
+	if p.hostGrant != c.GrantID {
 		b.mu.Unlock()
 		return
 	}

@@ -37,7 +37,9 @@
   function end(reason) {
     if (!active) return;
     active = false;
-    abort.abort();
+    // Keep approval alive until the stop reaches the server. Aborting it
+    // first can race a late stop against HTTP request cleanup.
+    const fallback = setTimeout(() => abort.abort(), 2000);
     receipt = "";
     screen.width = 0;
     screen.hidden = true;
@@ -46,7 +48,10 @@
     gesture = null;
     hint.textContent = password ? "画面已清除。如需重试，请结束其他正在操作设备的任务，确认本机可用后刷新本页。" :
       "画面已清除。如需再次连接，请在设备上重新启动独占桌面 Agent，然后刷新本页。";
-    void send("stop", {}, 2000).catch(() => {});
+    void send("stop", {}, 2000).catch(() => {}).finally(() => {
+      clearTimeout(fallback);
+      abort.abort();
+    });
   }
 
   async function refresh() {

@@ -61,6 +61,13 @@ func TestHostDesktopAdmissionDoesNotTakeOver(t *testing.T) {
 		t.Fatal("desktop granted during normal call")
 	}
 	pin.gate.RUnlock()
+	// The socket read loop handles cancellation before the scheduled
+	// consent goroutine ever acquires the admission lock.
+	s.abort(ch.GrantID)
+	if s.begin(ch) != nil || s.begin(ch) != nil {
+		t.Fatal("late consent opened after stop")
+	}
+	ch.GrantID = "next-grant"
 	d := s.begin(ch)
 	if d == nil {
 		t.Fatal("idle admission failed")

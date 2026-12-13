@@ -56,6 +56,23 @@ func TestHostDesktopSeparatePublicAuthority(t *testing.T) {
 		t.Fatal("private scope usable publicly")
 	}
 	f.cfg.Purpose = deviceidentity.HostDesktop
+	// The stop POST can reach the server before the approve POST.
+	early := f.prepare(t)
+	h := &ownerDesktop{s: s, b: f.b, resource: f.cfg, pending: early}
+	stop := f.post(early, f.sid)
+	clear(stop.PostForm)
+	w = httptest.NewRecorder()
+	h.action(w, stop, protocol.DesktopStop)
+	if w.Code != 204 || h.pending != nil {
+		t.Fatal("stop before approval was lost")
+	}
+	late := f.post(early, f.sid)
+	late.PostForm.Set("password", "fixture-owner-password-0123")
+	w = httptest.NewRecorder()
+	h.approve(w, late)
+	if w.Code != 403 || early.confirmed.Load() {
+		t.Fatal("approval resurrected after stop")
+	}
 	g := f.prepare(t)
 	req := f.post(g, f.sid)
 	if _, ok := g.confirmBrowser(req); ok {
