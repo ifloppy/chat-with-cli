@@ -60,7 +60,7 @@ func (e *Engine) NewHostTerminal() (HostTerminal, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	probe, err := waylandPrompt(ctx, "from PySide6.QtWidgets import QApplication, QLineEdit")
+	probe, err := waylandPrompt(ctx, "from PySide6.QtWidgets import QApplication, QLabel, QPushButton")
 	if err != nil || probe.Run() != nil {
 		return nil, errPrivatePTY
 	}

@@ -42,22 +42,22 @@ exec /usr/bin/bwrap --unshare-all --die-with-parent --cap-drop ALL \
 	h.prompt = func(ctx context.Context) (*exec.Cmd, error) {
 		const script = `
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QLineEdit
 app,window=create_window()
+assert not window.findChildren(QLineEdit)
+assert not window.allow.isEnabled()
 assert app.platformName()=="offscreen"
 assert window.stop.text()=="拒绝" and not window.approved
 def decision():
     msg=os.read(3,8)
-    if msg==b"cancel":
-        window.stop.click()
-    elif msg==b"reject":
-        window.stop.click()
-    elif msg==b"bad":
-        QTest.keyClicks(window.code,"xxxxxx")
-        QTimer.singleShot(500,window.allow.click)
-    elif len(msg)==6:
-        assert msg.decode("ascii")==window.request["BrowserID"][:6]
-        QTest.keyClicks(window.code,msg.decode("ascii"))
-        QTimer.singleShot(500,window.allow.click)
+    if msg in (b"cancel",b"reject"):
+        QTest.mouseClick(window.stop,Qt.MouseButton.LeftButton)
+    elif msg==b"allow":
+        def click_once():
+            assert window.allow.isEnabled() and window.exposed and not window.approved
+            assert window.stop.hasFocus()
+            QTest.mouseClick(window.allow,Qt.MouseButton.LeftButton)
+        QTimer.singleShot(500,click_once)
     else:
         window.close()
 channel=QSocketNotifier(3,QSocketNotifier.Type.Read)

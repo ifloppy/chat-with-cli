@@ -275,7 +275,7 @@ func runPrivateBrowser() error {
 		return cmd.Wait()
 	}
 	for i, decision := range []string{"deny", "allow"} {
-		if !events.Scan() || events.Text() != decision && !(host && decision == "allow" && strings.HasPrefix(events.Text(), "allow:") && len(events.Text()) == 12) {
+		if !events.Scan() || events.Text() != decision {
 			return errors.New("expected local decision")
 		}
 		deadline := time.Now().Add(4 * time.Second)
@@ -286,9 +286,12 @@ func runPrivateBrowser() error {
 			return errors.New("expected exactly one local device prompt")
 		}
 		if host {
+			if e.PrivatePTYFixtureDone() != nil {
+				return errors.New("host PTY started without a device click")
+			}
 			action := "reject"
 			if decision == "allow" {
-				action = strings.TrimPrefix(events.Text(), "allow:")
+				action = "allow"
 			}
 			if _, err := decisions.WriteString(action); err != nil {
 				return err

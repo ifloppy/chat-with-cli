@@ -46,14 +46,12 @@ func TestHostTerminalOnlyExactPublicOwner(t *testing.T) {
 	f.cfg.Purpose = deviceidentity.HostShell
 	g := f.prepare(t)
 	r := f.post(g, f.sid)
-	if _, ok := g.confirmBrowser(r); ok {
-		t.Fatal("missing password accepted")
-	}
-	r.PostForm.Set("password", "not-the-password")
-	if _, ok := g.confirmBrowser(r); ok {
-		t.Fatal("wrong password accepted")
-	}
+	// No secret belongs in this operation, even an otherwise valid password.
 	r.PostForm.Set("password", "fixture-owner-password-0123")
+	if _, ok := g.confirmBrowser(r); ok {
+		t.Fatal("unexpected credential field accepted")
+	}
+	r.PostForm.Del("password")
 	ch, ok := g.confirmBrowser(r)
 	if !ok {
 		t.Fatal("valid owner refused")

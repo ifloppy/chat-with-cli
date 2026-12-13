@@ -13,7 +13,7 @@ import (
 
 // Deliberately independent of public workbench invitations. Only this
 // preconfigured account/device can request a session; each request needs
-// the account password and a fresh decision on the actual device.
+// a valid owner session and a fresh decision on the actual device.
 type HostTerminalConfig struct {
 	Enabled        bool
 	OwnerID, Route string
@@ -54,10 +54,9 @@ var hostConfirmation = template.Must(template.New("host-confirmation").Parse(`<!
 <form id="request" data-csrf="{{.CSRF}}">
 <input type="hidden" name="purpose" value="host-shell-v1"><input type="hidden" name="route" value="{{.Route}}">
 <input type="hidden" name="input" value="yes"><input type="hidden" name="confirm" value="yes">
-<label>重新验证 CWC 账号密码 <input type="password" name="password" autocomplete="current-password" maxlength="512" required></label>
 <button>申请主机终端</button></form>
 <button type="button" id="cancel" hidden>取消申请</button>
-<p id="status" role="status">申请后请在本机核对设备并输入确认码。75 秒内有效。</p></main>
+<p id="status" role="status">申请后，在这台设备的 CWC 窗口点「仅本次允许」。申请页 75 秒内有效。</p></main>
 <script nonce="{{.Nonce}}">
 const request=document.getElementById("request"),statusLine=document.getElementById("status");
 const cancelButton=document.getElementById("cancel"),controller=new AbortController();
@@ -77,14 +76,19 @@ window.addEventListener("pagehide",cancelIntent);
 request.onsubmit=async event=>{
  event.preventDefault();
  const body=new URLSearchParams(new FormData(request));
- request.elements.password.value="";
  pending=true;
  cancelButton.hidden=false;
  request.querySelector("button").disabled=true;
- statusLine.textContent="在本机 CWC 窗口输入本次确认码：{{.Code}}";
+ statusLine.textContent="等待设备确认。请在本机 CWC 窗口点「仅本次允许」。";
  try {
   const result=await fetch("/account/host-terminal/approve",{method:"POST",credentials:"same-origin",redirect:"error",cache:"no-store",headers,body,signal:AbortSignal.any([controller.signal,AbortSignal.timeout(80000)])});
   if(!pending)return;
+  if(result.status===403&&result.headers.get("X-CWC-Login")==="/account"){
+   pending=false;
+   cancelButton.hidden=true;
+   location.replace("/account");
+   return;
+  }
   if(result.status!==204) throw Error();
   pending=false;
   cancelButton.hidden=true;

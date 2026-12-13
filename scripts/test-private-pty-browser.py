@@ -55,7 +55,11 @@ with sync_playwright() as pw:
             "secure": True, "httpOnly": True, "sameSite": "Strict",
         }])
         owner, other = context(), context()
-        assert anonymous.request.get(prefix).status == 403
+        unauthenticated = anonymous.request.get(prefix)
+        assert unauthenticated.status == 403
+        if host:
+            assert unauthenticated.headers["x-cwc-login"] == "/account"
+            assert b'href="/account"' in unauthenticated.body()
         assert guest.request.get(prefix).status == 403
         login(owner)
         login(other)
@@ -67,6 +71,19 @@ with sync_playwright() as pw:
             document.addEventListener('securitypolicyviolation', event =>
               window.violations.push(event.effectiveDirective));""")
         if host:
+            if os.environ["CWC_TEST_PRIVATE_END"] == "pending":
+                # Losing the login between page load and submit goes back to
+                # standard sign-in; there is no fallback password form.
+                stale = context()
+                login(stale)
+                stale_page = stale.new_page()
+                stale_page.set_default_timeout(7000)
+                assert stale_page.goto(prefix).ok
+                stale.clear_cookies()
+                stale_page.get_by_role("button", name="申请主机终端").click()
+                expect(stale_page).to_have_url(account)
+                expect(stale_page.locator('form[action="/account/login"]')).to_have_count(1)
+                stale.close()
             assert b"data-host-terminal" not in guest.request.get(account).body()
             assert b"data-host-terminal" not in guest.request.get(account + "/workbench").body()
             assert b"data-host-terminal" in owner.request.get(account).body()
@@ -96,8 +113,10 @@ with sync_playwright() as pw:
         denied(owner, cwd="not-supported")
         denied(owner, task_id="not-supported")
         if host:
-            denied(owner, password="not-the-correct-password")
-            page.locator("input[name=password]").fill(password)
+            assert set(form) == {"purpose", "route", "input", "confirm"}
+            expect(page.locator("input:not([type=hidden])")).to_have_count(0)
+            expect(page.locator("body")).not_to_contain_text("确认码")
+            denied(owner, password=password)
         request = page.get_by_role("button", name="申请主机终端" if host else "Request project terminal")
         if host and os.environ["CWC_TEST_PRIVATE_END"] == "pending":
             denied(other, "stop")
@@ -107,9 +126,11 @@ with sync_playwright() as pw:
             for mode in ("stop", "unload", "abort"):
                 if mode != "stop":
                     assert page.goto(prefix).ok
-                    page.locator("input[name=password]").fill(password)
+                    expect(page.locator("input:not([type=hidden])")).to_have_count(0)
                 request.click()
                 device(mode, "shown")
+                assert owner.request.get(prefix + "/session").status == 403
+                denied(owner, "write", session="not-yet-open", bytes="eA")
                 if mode == "stop":
                     page.get_by_role("button", name="取消申请").click()
                     expect(page.locator("#status")).to_contain_text("已取消")
@@ -128,14 +149,9 @@ with sync_playwright() as pw:
         expect(page.locator("#status")).to_contain_text("已拒绝" if host else "declined")
         assert page.goto(prefix).ok
         if host:
-            page.locator("input[name=password]").fill(password)
+            expect(page.locator("input:not([type=hidden])")).to_have_count(0)
         request.click()
-        if host:
-            code = page.locator("#status").inner_text().split("：")[-1]
-            assert len(code) == 6
-            device("allow:" + code, "confirmed")
-        else:
-            device("allow", "confirmed")
+        device("allow", "confirmed")
         expect(page.locator("#state")).to_have_text("Connected")
         expect(page.get_by_role("heading")).to_have_text("主机终端" if host else "Private device terminal")
         expect(page.locator(".bar")).to_contain_text("真实用户会话" if host else "Project · read/write")

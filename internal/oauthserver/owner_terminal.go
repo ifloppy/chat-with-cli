@@ -88,6 +88,9 @@ func ownerDenied(w http.ResponseWriter) {
 func (h *ownerTerminal) prepare(w http.ResponseWriter, r *http.Request) {
 	nonce := terminalHeaders(w)
 	w.Header().Set("Referrer-Policy", "same-origin")
+	if h.resource.Purpose == deviceidentity.HostShell && h.s.hostLoginRequired(w, r) {
+		return
+	}
 	if !h.s.allowRate(r, "owner-intent", 15, time.Minute) || !h.b.DeviceSupportsFeature(h.resource.Route, h.resource.Purpose) {
 		ownerDenied(w)
 		return
@@ -107,7 +110,7 @@ func (h *ownerTerminal) prepare(w http.ResponseWriter, r *http.Request) {
 	h.mu.Unlock()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if h.resource.Purpose == deviceidentity.HostShell {
-		_ = hostConfirmation.Execute(w, struct{ Nonce, CSRF, Route, Owner, Code string }{nonce, g.csrf, h.resource.Route, h.resource.OwnerID, g.challenge.BrowserID[:6]})
+		_ = hostConfirmation.Execute(w, struct{ Nonce, CSRF, Route, Owner string }{nonce, g.csrf, h.resource.Route, h.resource.OwnerID})
 		return
 	}
 	_ = ownerConfirmation.Execute(w, struct {
@@ -118,6 +121,9 @@ func (h *ownerTerminal) prepare(w http.ResponseWriter, r *http.Request) {
 
 func (h *ownerTerminal) approve(w http.ResponseWriter, r *http.Request) {
 	terminalHeaders(w)
+	if h.resource.Purpose == deviceidentity.HostShell && h.s.hostLoginRequired(w, r) {
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 2048)
 	if !h.s.allowRate(r, "owner-consent-form", 30, time.Minute) || r.ParseForm() != nil {
 		ownerDenied(w)

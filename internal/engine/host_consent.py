@@ -5,7 +5,7 @@ import sys
 import time
 
 from PySide6.QtCore import QSocketNotifier, QTimer, Qt
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 
 class HostPrompt(QWidget):
@@ -21,7 +21,6 @@ class HostPrompt(QWidget):
         self.setStyleSheet("""
             QWidget { background:#f7fbff; color:#0d2744; font-size:15px; }
             QLabel#heading { font-size:21px; font-weight:700; }
-            QLineEdit { padding:9px; background:white; border:1px solid #7691ae; }
             QPushButton { min-height:40px; padding:0 12px; border-radius:8px;
                           background:#1855c4; color:white; font-weight:600; }
             QPushButton:disabled { background:#6b7480; }
@@ -40,16 +39,11 @@ class HostPrompt(QWidget):
             layout.addWidget(text)
             return text
 
-        self.heading = label("是否允许本次主机终端？", "heading")
+        self.heading = label("允许浏览器打开主机终端？", "heading")
         label("站点：" + request["Origin"] + "\n账号：" + request["OwnerID"] +
-              "\n设备：" + request["Route"] + "\n请求：" + request["GrantID"])
-        label("这不是隔离终端。浏览器可以使用你的本机账户、访问主目录和网络、修改文件。"
-              "站点管理员可以看到输入和输出。请只允许你本人发起的请求。")
-        self.status = label("请输入浏览器显示的 6 位确认码，然后选择仅本次允许。")
-        self.code = QLineEdit()
-        self.code.setMaxLength(6)
-        self.code.setEchoMode(QLineEdit.EchoMode.Password)
-        layout.addWidget(self.code)
+              "\n设备：" + request["Route"])
+        label("浏览器可以使用本机账号运行程序、修改文件和访问网络。站点管理员可见输入和输出。")
+        self.status = label("仅允许本人刚刚发起的请求。会话最多 5 分钟，可随时停止。")
         self.time = label("")
         buttons = QHBoxLayout()
         self.stop = QPushButton("拒绝")
@@ -82,18 +76,15 @@ class HostPrompt(QWidget):
             return
         self.exposed = True
         self.time.setText(("最迟结束：" if self.approved else "确认时限：") + f"{left // 60:02d}:{left % 60:02d}")
-        self.allow.setEnabled(not self.approved and len(self.code.text()) == 6)
+        self.allow.setEnabled(not self.approved)
         os.write(1, b".")
 
     def approve(self):
         if (not self.exposed or self.approved or not self.shown() or
-                time.time() >= self.request["ConfirmBy"] or
-                self.code.text() != self.request["BrowserID"][:6]):
+                time.time() >= self.request["ConfirmBy"]):
             self.close()
             return
         self.approved = True
-        self.code.clear()
-        self.code.hide()
         self.allow.hide()
         self.heading.setText("主机终端已授权")
         self.status.setText("保持窗口可见。关闭、按 Esc 或点击“立即停止”即可撤销。")
