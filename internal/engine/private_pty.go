@@ -30,8 +30,9 @@ type PrivatePTY interface {
 var errPrivatePTY = errors.New("private device terminal unavailable")
 
 type privatePTYLease struct {
-	cancel context.CancelFunc
-	done   chan struct{}
+	hostScope string // verified transient cgroup; empty for private project sessions
+	cancel    context.CancelFunc
+	done      chan struct{}
 }
 
 func (e *Engine) endPrivatePTY() {

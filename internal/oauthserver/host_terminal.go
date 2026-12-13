@@ -50,7 +50,7 @@ var hostConfirmation = template.Must(template.New("host-confirmation").Parse(`<!
 <body><main><a href="/account">← 我的设备</a><h2>主机终端 · Host terminal</h2>
 <p>账号 <code>{{.Owner}}</code><br>设备 <code>{{.Route}}</code></p>
 <p>这是本机用户自己的交互 Shell，起始于本人主目录。不是 /work 隔离终端。可读写该用户的文件、运行程序、访问网络，修改会保留。</p>
-<p>仅在信任此站点及其管理员时继续。Relay 可见输入和输出；请勿在终端输入密码或密钥。每次最多 5 分钟，可在本机随时停止。</p>
+<p>仅在信任此站点及其管理员时继续。Relay 可见输入和输出；请勿在终端输入密码或密钥。每次最多 5 分钟，可在本机随时停止。Shell 可能照常保存历史；停止会关闭受管终端，不撤销修改或停止另起的外部服务。</p>
 <form id="request" data-csrf="{{.CSRF}}">
 <input type="hidden" name="purpose" value="host-shell-v1"><input type="hidden" name="route" value="{{.Route}}">
 <input type="hidden" name="input" value="yes"><input type="hidden" name="confirm" value="yes">

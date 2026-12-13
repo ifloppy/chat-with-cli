@@ -273,6 +273,17 @@ func runPrivateBrowser() error {
 	if done == nil {
 		return errors.New("private PTY not running before revocation")
 	}
+	var hostScope string
+	if host {
+		hostScope = e.HostPTYFixtureScope()
+		if !strings.HasPrefix(hostScope, "/sys/fs/cgroup/") || !strings.HasPrefix(filepath.Base(hostScope), "cwc-owner-host-") {
+			return errors.New("unverified PTY scope")
+		}
+		members, err := os.ReadFile(filepath.Join(hostScope, "cgroup.procs"))
+		if err != nil || len(strings.Fields(string(members))) < 3 {
+			return errors.New("expected a shell and its test children in the verified scope")
+		}
+	}
 	switch end {
 	case "kill":
 		if err := os.WriteFile(cfg.KillSwitchPath, []byte("stop"), 0600); err != nil {
@@ -303,6 +314,12 @@ func runPrivateBrowser() error {
 	case <-done:
 	case <-time.After(7 * time.Second):
 		return errors.New("private PTY survived cancellation or disconnect")
+	}
+	if host {
+		events, err := os.ReadFile(filepath.Join(hostScope, "cgroup.events"))
+		if !errors.Is(err, os.ErrNotExist) && (err != nil || !strings.Contains("\n"+string(events), "\npopulated 0\n")) {
+			return errors.New("host PTY left a live child process")
+		}
 	}
 	if _, err := fmt.Fprintln(ack, "revoked"); err != nil {
 		return err

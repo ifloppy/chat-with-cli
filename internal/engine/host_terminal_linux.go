@@ -5,6 +5,8 @@ package engine
 import (
 	"context"
 	"crypto/rand"
+	"errors"
+	"log"
 	"os"
 	"os/exec"
 	"os/user"
@@ -90,18 +92,18 @@ os.execv(shell,[shell,"-i"])`)
 	return cmd
 }
 
-func hostScopeReady(ready *os.File, pid int, unit string) bool {
+func hostScopeReady(ready *os.File, pid int, unit string) string {
 	if ready.SetReadDeadline(time.Now().Add(2500*time.Millisecond)) != nil {
-		return false
+		return ""
 	}
 	var signal [1]byte
 	if n, err := ready.Read(signal[:]); err != nil || n != 1 || signal[0] != 'R' {
-		return false
+		return ""
 	}
 	path := "/proc/" + strconv.Itoa(pid)
 	status, err := os.ReadFile(path + "/status")
 	if err != nil {
-		return false
+		return ""
 	}
 	values := make(map[string]string)
 	for _, line := range strings.Split(string(status), "\n") {
@@ -113,20 +115,78 @@ func hostScopeReady(ready *os.File, pid int, unit string) bool {
 	uid := strconv.Itoa(os.Getuid())
 	ids := strings.Fields(values["Uid"])
 	group, err := os.ReadFile(path + "/cgroup")
-	return len(ids) == 4 && ids[0] == uid && ids[1] == uid && ids[2] == uid && ids[3] == uid && uid != "0" &&
+	allowed := len(ids) == 4 && ids[0] == uid && ids[1] == uid && ids[2] == uid && ids[3] == uid && uid != "0" &&
 		values["NoNewPrivs"] == "1" && values["CapEff"] != "" && strings.Trim(values["CapEff"], "0") == "" && err == nil &&
 		strings.HasPrefix(string(group), "0::/") && filepath.Base(strings.TrimSpace(string(group))) == unit
+	if !allowed {
+		return ""
+	}
+	rel := strings.TrimPrefix(strings.TrimSpace(string(group)), "0::")
+	if !filepath.IsAbs(rel) || filepath.Clean(rel) != rel || strings.ContainsAny(rel, "\n\r") {
+		return ""
+	}
+	return filepath.Join("/sys/fs/cgroup", rel)
 }
 
-func endHostScope(unit string) {
-	// Only the randomly named scope we just created. Never signal the Agent
-	// service or a user's other shells. Scope runtime limit is a crash backstop.
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+// A vanished scope or cgroup-v2 populated=0 confirms the kernel has no
+// live members left, including jobs in their own process groups.
+func hostScopeEmpty(scope string) bool {
+	data, err := os.ReadFile(filepath.Join(scope, "cgroup.events"))
+	return errors.Is(err, os.ErrNotExist) || err == nil && slices.Contains(strings.Split(string(data), "\n"), "populated 0")
+}
+
+func endHostScope(unit, scope string) error {
+	if scope == "" {
+		return nil
+	} // the startup gate was never opened
+	if !strings.HasPrefix(scope, "/sys/fs/cgroup/") || filepath.Clean(scope) != scope || filepath.Base(scope) != unit || !strings.HasPrefix(unit, "cwc-owner-host-") {
+		return errPrivatePTY
+	}
+	if hostScopeEmpty(scope) {
+		return nil
+	}
+	// Only this randomly named and independently verified session scope.
+	// No PID number is signalled after its process has been reaped.
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/bin/systemctl", "--user", "kill", "--signal=KILL", unit)
+	cmd := exec.CommandContext(ctx, "/usr/bin/systemctl", "--user", "--no-ask-password", "kill", "--signal=KILL", unit)
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C", "XDG_RUNTIME_DIR=/run/user/" + strconv.Itoa(os.Getuid())}
 	cmd.Dir = "/"
-	_ = cmd.Run()
+	killErr := cmd.Run()
+	if hostScopeEmpty(scope) {
+		return nil
+	}
+	// If the user manager is unavailable or leaves live descendants, try the
+	// same cgroup directly, only if delegated to this unprivileged user.
+	if killErr != nil || !hostScopeEmpty(scope) {
+		if file, err := os.OpenFile(filepath.Join(scope, "cgroup.kill"), os.O_WRONLY|syscall.O_NOFOLLOW, 0); err == nil {
+			_, err = file.WriteString("1")
+			if closeErr := file.Close(); err == nil {
+				err = closeErr
+			}
+			if killErr != nil && err != nil && !hostScopeEmpty(scope) {
+				return errPrivatePTY
+			}
+		}
+	}
+	until := time.Now().Add(700 * time.Millisecond)
+	for time.Now().Before(until) {
+		if hostScopeEmpty(scope) {
+			return nil
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return errPrivatePTY
+}
+
+type managedHostPTY struct {
+	*devicePTY
+	cleanupErr error // published by closing the done channel
+}
+
+func (p *managedHostPTY) Close() error {
+	_ = p.devicePTY.Close()
+	return p.cleanupErr
 }
 
 func (h *hostProvider) open(parent context.Context, active func() bool) (PrivatePTY, error) {
@@ -155,10 +215,14 @@ func (h *hostProvider) open(parent context.Context, active func() bool) (Private
 	e.privatePTY = lease
 	e.privatePTYMu.Unlock()
 	unit := "cwc-owner-host-" + strings.ToLower(rand.Text()) + ".scope"
+	managed := &managedHostPTY{}
 	release := func() {
 		cancel()
 		stop()
-		endHostScope(unit)
+		if err := endHostScope(unit, lease.hostScope); err != nil {
+			managed.cleanupErr = err
+			log.Print("Host terminal: could not confirm session scope cleanup; check local jobs")
+		}
 		e.privatePTYMu.Lock()
 		<-e.tasks.slots
 		e.privatePTY = nil
@@ -189,7 +253,11 @@ func (h *hostProvider) open(parent context.Context, active func() bool) (Private
 		release()
 		return nil, errPrivatePTY
 	}
-	ok := hostScopeReady(ready, cmd.Process.Pid, unit) && ctx.Err() == nil && active()
+	scope := hostScopeReady(ready, cmd.Process.Pid, unit)
+	e.privatePTYMu.Lock()
+	lease.hostScope = scope
+	e.privatePTYMu.Unlock()
+	ok := scope != "" && ctx.Err() == nil && active()
 	if ok {
 		n, err := send.Write([]byte("Y"))
 		ok = err == nil && n == 1
@@ -203,6 +271,7 @@ func (h *hostProvider) open(parent context.Context, active func() bool) (Private
 	}
 	file := term.(*unixTaskTerminal).File
 	p := &devicePTY{privatePTYLease: lease, ctx: ctx, owner: active, file: file, reader: file, started: time.Now()}
+	managed.devicePTY = p
 	go p.supervise(cmd, term, release)
-	return p, nil
+	return managed, nil
 }
