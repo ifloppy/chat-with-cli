@@ -13,7 +13,9 @@ import (
 // the prompt or steal focus while the user is deciding.
 type HostDesktopConfig struct {
 	OwnerID, Origin string
-	gate            sync.RWMutex
+	// Device-local, revocable generation. Never read from the Relay.
+	AutoApprove func() string
+	gate        sync.RWMutex
 }
 
 type desktopLinkKey struct{}

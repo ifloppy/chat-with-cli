@@ -29,6 +29,14 @@ type PrivateDesktopBinding struct {
 	Enabled                       bool
 	Origin, OwnerID, ConnectionID string
 	Active                        func() bool
+	AutoApprove                   func() string // Host only, read from device-local policy.
+}
+
+// LocalAuto is a display mode only. It never arrives via the challenge and
+// is never signed as a substitute for the device's per-request decision.
+type localConsentWindow struct {
+	deviceidentity.OwnerChallenge
+	LocalAuto bool
 }
 
 // The signed reply never contains the Agent token or private key. A process
@@ -40,6 +48,7 @@ type PrivateDesktopConsent struct {
 	key       ed25519.PublicKey
 	proof     deviceidentity.OwnerProof
 	proofSent bool
+	autoID    string
 	ctx       context.Context
 	cancel    context.CancelFunc
 	done      chan struct{}
@@ -103,6 +112,9 @@ func (e *Engine) requestPrivateDesktop(parent context.Context, b PrivateDesktopB
 	owner, release := e.WorkbenchContext(parent)
 	ctx, cancel := context.WithDeadline(owner, time.Unix(c.ExpiresAt, 0))
 	d := &PrivateDesktopConsent{engine: e, binding: b, challenge: c, key: id.PublicKey(), ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	if b.Host && b.AutoApprove != nil {
+		d.autoID = b.AutoApprove()
+	}
 	e.privateDesktopMu.Lock()
 	if ctx.Err() != nil || e.privateDesktopClosed || e.privateDesktopDone != nil {
 		e.privateDesktopMu.Unlock()
@@ -120,7 +132,7 @@ func (e *Engine) requestPrivateDesktop(parent context.Context, b PrivateDesktopB
 		return nil, errCurrentDesktop
 	case <-approved:
 	}
-	if ctx.Err() != nil || !b.Active() {
+	if ctx.Err() != nil || !d.approvalActive() {
 		cancel()
 		return nil, errCurrentDesktop
 	}
@@ -133,6 +145,12 @@ func (e *Engine) requestPrivateDesktop(parent context.Context, b PrivateDesktopB
 	}
 	d.proof = proof
 	return d, nil
+}
+
+// Changing back to Ask (or issuing a different generation) revokes an
+// automatic grant. A pending manual prompt never upgrades in place.
+func (d *PrivateDesktopConsent) approvalActive() bool {
+	return d.binding.Active() && (d.autoID == "" || d.binding.AutoApprove() == d.autoID)
 }
 
 func (d *PrivateDesktopConsent) run(launch desktopPrompt, approved chan struct{}, release context.CancelFunc) {
@@ -170,7 +188,7 @@ func (d *PrivateDesktopConsent) run(launch desktopPrompt, approved chan struct{}
 	}
 	defer func() { d.cancel(); _ = cmd.Wait() }()
 	d.pipe = input
-	if json.NewEncoder(input).Encode(d.challenge) != nil {
+	if json.NewEncoder(input).Encode(localConsentWindow{d.challenge, d.autoID != ""}) != nil {
 		return
 	}
 	events := make(chan byte)
@@ -201,7 +219,7 @@ func (d *PrivateDesktopConsent) run(launch desktopPrompt, approved chan struct{}
 		case <-heartbeat.C:
 			return
 		case <-checks.C:
-			if !d.binding.Active() {
+			if !d.approvalActive() {
 				return
 			}
 		case event := <-events:
@@ -209,8 +227,17 @@ func (d *PrivateDesktopConsent) run(launch desktopPrompt, approved chan struct{}
 			case '.':
 				seen = true
 				heartbeat.Reset(2 * time.Second)
+				// Even a preauthorized device needs a visible, revocable
+				// stop control. This does not select a Portal screen.
+				if !accepted && d.autoID != "" {
+					if !d.approvalActive() || time.Now().Unix() >= d.challenge.ConfirmBy {
+						return
+					}
+					accepted = true
+					close(approved)
+				}
 			case 'Y':
-				if !seen || accepted {
+				if !seen || accepted || d.autoID != "" {
 					return
 				}
 				accepted = true
@@ -229,7 +256,7 @@ func (d *PrivateDesktopConsent) Proof() (deviceidentity.OwnerProof, bool) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.proofSent || d.ctx.Err() != nil || !d.binding.Active() || !d.challenge.Verify(d.key, d.proof) {
+	if d.proofSent || d.ctx.Err() != nil || !d.approvalActive() || !d.challenge.Verify(d.key, d.proof) {
 		return deviceidentity.OwnerProof{}, false
 	}
 	d.proofSent = true
@@ -260,7 +287,7 @@ func (d *PrivateDesktopConsent) Open(request context.Context, resource ownerdesk
 	}()
 	c := d.challenge
 	scope := ownerdesktop.Scope{UserID: c.OwnerID, Route: c.Route, ConnectionID: c.ConnectionID, BrowserID: c.BrowserID, GrantID: c.GrantID}
-	if !d.deadline.Stop() || !d.binding.Active() || lease.Lifetime == nil || lease.Allowed == nil || lease.Scope != scope ||
+	if !d.deadline.Stop() || !d.approvalActive() || lease.Lifetime == nil || lease.Allowed == nil || lease.Scope != scope ||
 		!lease.ExpiresAt.Equal(time.Unix(c.ExpiresAt, 0)) || !resource.VerifiedKey.Equal(d.key) ||
 		!c.Verify(d.key, d.proof) {
 		return nil, errCurrentDesktop

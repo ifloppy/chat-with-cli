@@ -122,7 +122,7 @@ func (s *hostDisplaySocket) approve(ch deviceidentity.OwnerChallenge) *deviceide
 		return nil
 	}
 	c := s.client
-	binding := engine.PrivateDesktopBinding{Enabled: true, Host: true, Origin: c.HostDesktop.Origin, OwnerID: c.HostDesktop.OwnerID, ConnectionID: s.connection, Active: func() bool { return d.ctx.Err() == nil }}
+	binding := engine.PrivateDesktopBinding{Enabled: true, Host: true, AutoApprove: c.HostDesktop.AutoApprove, Origin: c.HostDesktop.Origin, OwnerID: c.HostDesktop.OwnerID, ConnectionID: s.connection, Active: func() bool { return d.ctx.Err() == nil }}
 	local, err := c.Engine.RequestPrivateDesktop(d.ctx, binding, ch, c.Identity, s.token)
 	if err != nil {
 		d.cancel()

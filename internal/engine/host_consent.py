@@ -55,7 +55,15 @@ class HostPrompt(QWidget):
         self.allow.clicked.connect(self.approve)
         buttons.addWidget(self.allow)
         layout.addLayout(buttons)
-        self.stop.setFocus()
+        if request.get("LocalAuto") is True and request["Purpose"] == "host-shell-v1":
+            self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+            self.approved = True
+            self.allow.hide()
+            self.stop.setText("立即停止")
+            self.heading.setText("主机终端 · 已按本机设置允许")
+            self.status.setText("保持窗口可见。关闭或点“立即停止”即可结束。")
+        else:
+            self.stop.setFocus()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.check)
         self.timer.start(200)

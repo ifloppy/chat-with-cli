@@ -21,10 +21,11 @@ import (
 var hostConsentWindow string
 
 type hostProvider struct {
-	e       *Engine
-	account hostAccount
-	prompt  desktopPrompt
-	pending atomic.Bool
+	e           *Engine
+	account     hostAccount
+	prompt      desktopPrompt
+	pending     atomic.Bool
+	autoApprove func() string
 }
 
 type hostApproval struct {
@@ -34,6 +35,7 @@ type hostApproval struct {
 	done      chan struct{}
 	confirmBy int64
 	consumed  atomic.Bool
+	autoID    string
 }
 
 func (h *hostProvider) EnabledFor(e *Engine) bool {
@@ -46,7 +48,13 @@ func (h *hostProvider) EnabledFor(e *Engine) bool {
 }
 
 func (e *Engine) NewHostTerminal() (HostTerminal, error) {
-	h := &hostProvider{e: e}
+	return e.NewHostTerminalWithApproval(nil)
+}
+
+// A saved opt-in waives the click only. Keep the same Wayland visibility,
+// kill switch, owner checks, session lifetime and local stop button.
+func (e *Engine) NewHostTerminalWithApproval(local func() string) (HostTerminal, error) {
+	h := &hostProvider{e: e, autoApprove: local}
 	if !h.EnabledFor(e) {
 		return nil, errPrivatePTY
 	}
@@ -85,6 +93,9 @@ func (h *hostProvider) Request(parent context.Context, c deviceidentity.OwnerCha
 	guard, release := h.e.WorkbenchContext(parent)
 	ctx, cancel := context.WithDeadline(guard, time.Unix(c.ExpiresAt, 0))
 	a := &hostApproval{h: h, ctx: ctx, cancel: cancel, done: make(chan struct{}), confirmBy: c.ConfirmBy}
+	if h.autoApprove != nil {
+		a.autoID = h.autoApprove()
+	}
 	approved := make(chan struct{})
 	go func() {
 		defer close(a.done)
@@ -96,13 +107,15 @@ func (h *hostProvider) Request(parent context.Context, c deviceidentity.OwnerCha
 	select {
 	case <-ctx.Done():
 	case <-approved:
-		if a.Active() {
+		if a.Active() && a.approvalActive() {
 			return a, nil
 		}
 	}
 	a.Close()
 	return nil, errPrivatePTY
 }
+func (a *hostApproval) approvalActive() bool { return a.autoID == "" || a.h.autoApprove() == a.autoID }
+
 func (a *hostApproval) listen(c deviceidentity.OwnerChallenge, approved chan struct{}) {
 	cmd, err := a.h.prompt(a.ctx)
 	if err != nil {
@@ -122,7 +135,7 @@ func (a *hostApproval) listen(c deviceidentity.OwnerChallenge, approved chan str
 		return
 	}
 	defer func() { a.cancel(); _ = cmd.Wait() }()
-	if json.NewEncoder(input).Encode(c) != nil {
+	if json.NewEncoder(input).Encode(localConsentWindow{c, a.autoID != ""}) != nil {
 		return
 	}
 	events := make(chan byte)
@@ -153,7 +166,7 @@ func (a *hostApproval) listen(c deviceidentity.OwnerChallenge, approved chan str
 		case <-heartbeat.C:
 			return
 		case <-tick.C:
-			if !a.h.EnabledFor(a.h.e) || (!a.consumed.Load() && time.Now().Unix() >= a.confirmBy) {
+			if !a.h.EnabledFor(a.h.e) || !a.approvalActive() || (!a.consumed.Load() && time.Now().Unix() >= a.confirmBy) {
 				return
 			}
 		case event := <-events:
@@ -161,8 +174,15 @@ func (a *hostApproval) listen(c deviceidentity.OwnerChallenge, approved chan str
 			case '.':
 				seen = true
 				heartbeat.Reset(2 * time.Second)
+				if !accepted && a.autoID != "" {
+					if !a.approvalActive() || time.Now().Unix() >= c.ConfirmBy {
+						return
+					}
+					accepted = true
+					close(approved)
+				}
 			case 'Y':
-				if !seen || accepted || time.Now().Unix() >= c.ConfirmBy {
+				if !seen || accepted || a.autoID != "" || time.Now().Unix() >= c.ConfirmBy {
 					return
 				}
 				accepted = true
@@ -176,7 +196,7 @@ func (a *hostApproval) listen(c deviceidentity.OwnerChallenge, approved chan str
 func (a *hostApproval) Active() bool { return a != nil && a.ctx.Err() == nil && a.h.EnabledFor(a.h.e) }
 func (a *hostApproval) Close()       { a.cancel(); <-a.done }
 func (a *hostApproval) Open(parent context.Context, active func() bool) (PrivatePTY, error) {
-	if parent == nil || parent.Err() != nil || active == nil || !a.Active() || !active() || time.Now().Unix() >= a.confirmBy || !a.consumed.CompareAndSwap(false, true) {
+	if parent == nil || parent.Err() != nil || active == nil || !a.Active() || !a.approvalActive() || !active() || time.Now().Unix() >= a.confirmBy || !a.consumed.CompareAndSwap(false, true) {
 		return nil, errPrivatePTY
 	}
 	return a.h.open(parent, func() bool { return active() && a.Active() })

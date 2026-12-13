@@ -67,7 +67,16 @@ class DesktopConsent(QWidget):
         self.allow.clicked.connect(self.approve)
         buttons.addWidget(self.allow)
         layout.addLayout(buttons)
-        self.stop.setFocus()
+        if host and request.get("LocalAuto") is True:
+            self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+            self.approved = True
+            self.deadline = self.expiry
+            self.allow.hide()
+            self.stop.setText("立即停止控制")
+            self.heading.setText("当前桌面 · 已按本机设置允许")
+            self.status.setText("请在系统弹窗选择或拒绝共享。关闭此窗口即可停止。")
+        else:
+            self.stop.setFocus()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.check)
         self.timer.start(250)
