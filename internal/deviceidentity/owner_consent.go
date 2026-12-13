@@ -20,7 +20,7 @@ const (
 type OwnerChallenge struct {
 	Origin, Purpose                                  string
 	OwnerID, Route, ConnectionID, BrowserID, GrantID string
-	AllowInput                                       bool
+	AllowInput, ProjectWrite                         bool
 	ConfirmBy, ExpiresAt                             int64
 }
 
@@ -42,8 +42,15 @@ func (c OwnerChallenge) valid(pub ed25519.PublicKey, now int64) bool {
 	origin, e := url.Parse(c.Origin)
 	return err == nil && e == nil && origin.Scheme == "https" && origin.Hostname() != "" && c.Origin == "https://"+origin.Host &&
 		(c.Purpose == OwnerShell || c.Purpose == CurrentDesktop && c.AllowInput) &&
+		(!c.ProjectWrite || c.Purpose == OwnerShell && c.AllowInput) &&
 		c.OwnerID != "" && c.Route == "id/"+id && c.ConnectionID != "" && c.BrowserID != "" && c.GrantID != "" &&
 		c.ConfirmBy > now && c.ConfirmBy <= now+75 && c.ExpiresAt >= c.ConfirmBy && c.ExpiresAt <= now+300
+}
+
+// CanApprove rejects a malformed or expired request before prompting locally.
+// The signer still checks the exact displayed challenge again after approval.
+func (c OwnerChallenge) CanApprove(pub ed25519.PublicKey) bool {
+	return c.valid(pub, time.Now().Unix())
 }
 
 func (c OwnerChallenge) message(fingerprint string) []byte {
