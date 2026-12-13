@@ -748,6 +748,8 @@ func writePrivateCredential(path, value string) error {
 
 func runRelay(args []string) error {
 	fs := flag.NewFlagSet("relay", flag.ContinueOnError)
+	var privateTerminal privateTerminalFlags
+	privateTerminal.flags(fs, false)
 	var bench relayWorkbenchOptions
 	bench.flags(fs)
 	listen := fs.String("listen", "127.0.0.1:8765", "HTTP listen address")
@@ -925,6 +927,10 @@ func runRelay(args []string) error {
 	if err := bench.validate(strings.ToLower(strings.TrimSpace(*mode)), strings.TrimSpace(*publicURL)); err != nil {
 		return err
 	}
+	privateTerminalCfg, err := privateTerminal.relay(strings.TrimSpace(*publicURL), strings.ToLower(strings.TrimSpace(*mode)), modeConfigured, *allowLegacyUnboundAgents)
+	if err != nil {
+		return err
+	}
 	oauthEnabled := strings.TrimSpace(*publicURL) != ""
 	if !oauthEnabled && *clientToken == "" {
 		return fmt.Errorf("relay requires --public-url for OAuth or a legacy --client-token")
@@ -1007,6 +1013,9 @@ func runRelay(args []string) error {
 			return out
 		})
 		oauth.RegisterRoutes(mux)
+		if err := oauth.RegisterPrivateTerminal(mux, broker, privateTerminalCfg); err != nil {
+			return err
+		}
 		if bench.enabled() {
 			if err := oauth.RegisterWorkbenchPilot(mux, broker, oauthserver.WorkbenchPilotConfig{Terminal: bench.terminal, Desktop: bench.desktop}); err != nil {
 				return err
@@ -1290,6 +1299,8 @@ func runAgent(args []string) error {
 
 func runAgentCommand(command string, args []string) error {
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	var privateTerminal privateTerminalFlags
+	privateTerminal.flags(fs, true)
 	workbench := addWorkbenchAgentFlags(fs)
 	roots, profile, allowFileWrite, allowExec, execSandbox, allowScreen, allowAccessibility, allowComputer, computerPersist, stateDir, killSwitchPath, maxActiveTasks := addEngineFlags(fs)
 	relayURL := fs.String("relay", defaultPublicRelayURL, "relay base URL (defaults to the community public Relay)")
@@ -1477,6 +1488,9 @@ func runAgentCommand(command string, args []string) error {
 	audit := newToolAudit(os.Stderr)
 	audit.printInventory(*approvalMode, eng.Config())
 	client := &agent.Client{Engine: eng, URL: *relayURL, Device: *device, DeviceID: *deviceID, Token: *token, Identity: deviceIdentity, DebugConnect: *debug}
+	if err := privateTerminal.device(client, *approvalMode, *profile); err != nil {
+		return err
+	}
 	if err := workbench.configure(fs, client, *approvalMode, *profile, values); err != nil {
 		return err
 	}

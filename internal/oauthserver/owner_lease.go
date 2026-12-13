@@ -15,11 +15,11 @@ import (
 
 // An operator-created, exact resource for one owner, one enrolled device and
 // one purpose. Never infer this from account roles, a share or a profile.
-// No default resources, persistence, CLI, routes or dispatchers are installed.
+// No configuration or legacy permission enables a resource implicitly.
 type privateOwnerResource struct {
-	Enabled                 bool
-	OwnerID, Route, Purpose string
-	AllowInput              bool
+	Enabled                  bool
+	OwnerID, Route, Purpose  string
+	AllowInput, ProjectWrite bool
 }
 
 // One prepared confirmation per login, not a transferable bearer grant.
@@ -36,6 +36,7 @@ type privateOwnerRequest struct {
 func (s *Server) preparePrivateOwner(r *http.Request, b *relay.Broker, cfg privateOwnerResource) *privateOwnerRequest {
 	if !cfg.Enabled || cfg.OwnerID == "" || cfg.Route == "" || b == nil || r == nil || r.Method != http.MethodGet ||
 		r.Host != s.base.Host || r.URL.RawQuery != "" || len(r.Header.Values("Authorization")) != 0 ||
+		cfg.ProjectWrite && (cfg.Purpose != deviceidentity.OwnerShell || !cfg.AllowInput) ||
 		!(cfg.Purpose == deviceidentity.OwnerShell || cfg.Purpose == deviceidentity.CurrentDesktop && cfg.AllowInput) {
 		return nil
 	}
@@ -46,7 +47,7 @@ func (s *Server) preparePrivateOwner(r *http.Request, b *relay.Broker, cfg priva
 	g := &privateOwnerRequest{s: s, broker: b, session: tokenKey(cookies[0].Value), csrf: randomToken(32)}
 	now := time.Now()
 	g.challenge = deviceidentity.OwnerChallenge{
-		Origin: s.base.Scheme + "://" + s.base.Host, OwnerID: cfg.OwnerID, Route: cfg.Route, Purpose: cfg.Purpose, AllowInput: cfg.AllowInput,
+		Origin: s.base.Scheme + "://" + s.base.Host, OwnerID: cfg.OwnerID, Route: cfg.Route, Purpose: cfg.Purpose, AllowInput: cfg.AllowInput, ProjectWrite: cfg.ProjectWrite,
 		ConfirmBy: now.Add(75 * time.Second).Unix(), ExpiresAt: now.Add(5 * time.Minute).Unix(), BrowserID: randomToken(24), GrantID: randomToken(24),
 	}
 	s.mu.Lock()
@@ -116,7 +117,17 @@ func (g *privateOwnerRequest) browser(r *http.Request) bool {
 // The browser must positively confirm the operation shown. The device sees
 // the challenge only afterwards. The caller must parse a bounded form first.
 func (g *privateOwnerRequest) confirmBrowser(r *http.Request) (deviceidentity.OwnerChallenge, bool) {
-	if !g.browser(r) || len(r.PostForm) != 4 || r.PostForm.Get("confirm") != "yes" ||
+	if !g.browser(r) {
+		return deviceidentity.OwnerChallenge{}, false
+	}
+	fields := 4
+	if g.challenge.Purpose == deviceidentity.OwnerShell && g.challenge.ProjectWrite {
+		fields++
+		if r.PostForm.Get("project_write") != "yes" {
+			return deviceidentity.OwnerChallenge{}, false
+		}
+	}
+	if len(r.PostForm) != fields || r.PostForm.Get("confirm") != "yes" ||
 		r.PostForm.Get("purpose") != g.challenge.Purpose || r.PostForm.Get("route") != g.challenge.Route {
 		return deviceidentity.OwnerChallenge{}, false
 	}

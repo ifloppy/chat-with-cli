@@ -1,5 +1,6 @@
 """Synthetic owner on a test-only loopback TLS controller, never a real Relay."""
 import os
+import re
 import shutil
 import sys
 from urllib.parse import urlsplit
@@ -11,7 +12,9 @@ url = os.environ["CWC_TEST_PRIVATE_URL"]
 target = urlsplit(url)
 assert target.scheme == "https" and target.hostname == "127.0.0.1" and target.port
 assert not target.path and not target.username
-prefix = url + "/account/workbench/terminal/"
+prefix = url + "/account/private-terminal"
+password = os.environ.pop("CWC_TEST_PRIVATE_PASSWORD")
+guest_cookie = os.environ.pop("CWC_TEST_GUEST")
 
 
 def device(action, ack):
@@ -26,22 +29,34 @@ with sync_playwright() as pw:
         args=["--ignore-certificate-errors-spki-list=" + os.environ["CWC_TEST_PRIVATE_PIN"]],
     )
     try:
-        def context(cookie=None):
+        def context():
             ctx = browser.new_context(locale="en-US")
             ctx.route("**/*", lambda route: route.continue_()
                       if route.request.url.startswith(url + "/") else route.abort())
-            if cookie:
-                ctx.add_cookies([{
-                    "name": "__Host-cwc-fixture", "value": cookie, "url": url + "/",
-                    "secure": True, "httpOnly": True, "sameSite": "Strict",
-                }])
             return ctx
 
+        def admin_csrf(ctx):
+            response = ctx.request.get(url + "/admin")
+            assert response.ok
+            return re.search(r'name="csrf_token" value="([^"]+)"', response.text()).group(1)
+
+        def login(ctx):
+            response = ctx.request.post(url + "/admin/login", form={
+                "csrf_token": admin_csrf(ctx), "username": "owner", "password": password,
+            }, headers={"Origin": url}, max_redirects=0)
+            assert response.status == 303, response.status
+
         anonymous = context()
-        guest = context("not-the-owner")
-        owner = context(os.environ["CWC_TEST_PRIVATE_OWNER"])
-        assert anonymous.request.get(url).status == 403
-        assert guest.request.get(url).status == 403
+        guest = context()
+        guest.add_cookies([{
+            "name": os.environ["CWC_TEST_COOKIE"], "value": guest_cookie, "url": url + "/",
+            "secure": True, "httpOnly": True, "sameSite": "Strict",
+        }])
+        owner, other = context(), context()
+        assert anonymous.request.get(prefix).status == 403
+        assert guest.request.get(prefix).status == 403
+        login(owner)
+        login(other)
         page = owner.new_page()
         page.set_default_timeout(7000)
         errors = []
@@ -49,37 +64,45 @@ with sync_playwright() as pw:
         page.add_init_script("""window.violations = [];
             document.addEventListener('securitypolicyviolation', event =>
               window.violations.push(event.effectiveDirective));""")
-        assert page.goto(url).ok
+        assert page.goto(prefix).ok
         form = page.locator("form").evaluate("el => Object.fromEntries(new FormData(el))")
+        csrf = page.locator("form").get_attribute("data-csrf")
 
-        def denied(ctx, op="open", origin=url, **fields):
-            response = ctx.request.post(prefix + op, form={**form, **fields},
-                                        headers={"Origin": origin})
+        def denied(ctx, op="approve", origin=url, token=None, **fields):
+            body = {**form, **fields} if op == "approve" else fields
+            response = ctx.request.post(prefix + "/" + op, form=body,
+                                        headers={"Origin": origin, "X-CWC-Owner-CSRF": token or csrf})
             assert response.status == 403, (op, response.status)
 
-        # Possessing all form fields is not a local device opt-in.
-        denied(owner)
-        device("allow", "enabled")
         denied(anonymous)
         denied(guest)
-        denied(owner, csrf_token="invalid")
+        denied(other)
+        denied(owner, token="invalid")
         denied(owner, origin="https://example.invalid")
         denied(owner, route="not-the-device")
-        denied(owner, grant_id="old-share")
+        denied(owner, project_write="no")
         denied(owner, command="not-supported")
         denied(owner, cwd="not-supported")
         denied(owner, task_id="not-supported")
-        page.get_by_role("button", name="Open project terminal").click()
+        request = page.get_by_role("button", name="Request project terminal")
+        request.click()
+        device("deny", "confirmed")
+        expect(page.locator("#status")).to_contain_text("declined")
+        assert page.goto(prefix).ok
+        request.click()
+        device("allow", "confirmed")
         expect(page.locator("#state")).to_have_text("Connected")
         expect(page.get_by_role("heading")).to_have_text("Private device terminal")
-        expect(page.locator(".bar")).to_contain_text("Project · fixture")
+        expect(page.locator(".bar")).to_contain_text("Project · read/write")
         terminal = page.locator(".xterm-rows")
         expect(terminal).to_contain_text("cwc-device$")
         line = page.get_by_role("textbox", name="Terminal input")
         expect(line).to_be_focused()
         session = page.locator("#session").get_attribute("data-id")
-        denied(owner)  # single use
+        csrf = page.locator("#session").get_attribute("data-csrf")
+        denied(owner)
         denied(guest, "read", session=session)
+        denied(other, "read", session=session)
         denied(owner, "read", session="other-session")
         denied(owner, "read", session=session, grant_id="old-share")
         denied(owner, "write", session=session, bytes="invalid*")
@@ -129,6 +152,10 @@ with sync_playwright() as pw:
         end = os.environ["CWC_TEST_PRIVATE_END"]
         if end == "disconnect":
             owner.set_offline(True)
+        elif end == "logout":
+            response = owner.request.post(url + "/admin/logout", form={"csrf_token": admin_csrf(owner)},
+                                          headers={"Origin": url}, max_redirects=0)
+            assert response.status == 303
         device(end, "revoked")
         if end == "disconnect":
             owner.set_offline(False)

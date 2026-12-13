@@ -48,7 +48,7 @@ func (p *workbenchPilot) registerTerminalRoutes(mux *http.ServeMux) {
 	}
 }
 
-func (p *workbenchPilot) terminalAction(w http.ResponseWriter, r *http.Request, op string) {
+func terminalHeaders(w http.ResponseWriter) string {
 	w.Header().Set("Cache-Control", "no-store")
 	// xterm 6.0.0 creates one fixed scrollbar stylesheet outside its
 	// documentOverride. Permit only that exact stylesheet and the preceding
@@ -59,6 +59,16 @@ func (p *workbenchPilot) terminalAction(w http.ResponseWriter, r *http.Request, 
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'self' "+empty+" "+scrollbar+" 'nonce-"+nonce+"'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	return nonce
+}
+
+type terminalPage struct {
+	Nonce, CSRF, Route, Grant, Session string
+	Private, ProjectWrite              bool
+}
+
+func (p *workbenchPilot) terminalAction(w http.ResponseWriter, r *http.Request, op string) {
+	nonce := terminalHeaders(w)
 	if !p.access.server.allowRate(r, "terminal-"+op, 480, time.Minute) {
 		rateLimited(w, 60)
 		return
@@ -120,7 +130,7 @@ func (p *workbenchPilot) terminalAction(w http.ResponseWriter, r *http.Request, 
 	}
 	if op == "open" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_ = terminalTemplate.Execute(w, struct{ Nonce, CSRF, Route, Grant, Session string }{nonce, val("csrf_token"), permit.grant.route, permit.grant.id, reply.ID})
+		_ = terminalTemplate.Execute(w, terminalPage{Nonce: nonce, CSRF: val("csrf_token"), Route: permit.grant.route, Grant: permit.grant.id, Session: reply.ID})
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -129,14 +139,15 @@ func (p *workbenchPilot) terminalAction(w http.ResponseWriter, r *http.Request, 
 
 var terminalTemplate = template.Must(template.New("terminal").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Isolated terminal · CWC</title>
-<link rel="stylesheet" href="/account/workbench/terminal/vt.css">
-<link rel="stylesheet" href="/account/workbench/terminal/app.css">
-<script nonce="{{.Nonce}}" defer src="/account/workbench/terminal/vt.js"></script>
-<script nonce="{{.Nonce}}" defer src="/account/workbench/terminal/app.js"></script></head>
-<body><main><header><a href="/account/workbench">← Workbench</a><span id="state" role="status">Connecting…</span></header>
-<section id="session" data-csrf="{{.CSRF}}" data-route="{{.Route}}" data-grant="{{.Grant}}" data-id="{{.Session}}">
-<div class="bar"><h1>Isolated terminal</h1><span>/work · scratch</span><output id="size">80 × 24</output></div>
+<title>{{if .Private}}Private device terminal{{else}}Isolated terminal{{end}} · CWC</title>
+{{$base := "/account/workbench/terminal/"}}{{if .Private}}{{$base = "/account/private-terminal/"}}{{end}}
+<link rel="stylesheet" href="{{$base}}vt.css">
+<link rel="stylesheet" href="{{$base}}app.css">
+<script nonce="{{.Nonce}}" defer src="{{$base}}vt.js"></script>
+<script nonce="{{.Nonce}}" defer src="{{$base}}app.js"></script></head>
+<body><main><header>{{if .Private}}<a href="/admin">← Admin</a>{{else}}<a href="/account/workbench">← Workbench</a>{{end}}<span id="state" role="status">Connecting…</span></header>
+<section id="session" {{if .Private}}data-mode="owner"{{end}} data-csrf="{{.CSRF}}" data-route="{{.Route}}" data-grant="{{.Grant}}" data-id="{{.Session}}">
+<div class="bar">{{if .Private}}<h1>Private device terminal</h1><span>Project · {{if .ProjectWrite}}read/write{{else}}read-only{{end}}</span>{{else}}<h1>Isolated terminal</h1><span>/work · scratch</span>{{end}}<output id="size">80 × 24</output></div>
 <div class="viewport"><div id="screen" aria-label="Interactive terminal"></div></div>
 <footer><div class="keys" role="group" aria-label="Terminal keys">
 <button id="escape" disabled>Esc</button><button id="tab" disabled>Tab</button>
@@ -144,6 +155,6 @@ var terminalTemplate = template.Must(template.New("terminal").Parse(`<!doctype h
 <button id="down" aria-label="Down" disabled>↓</button><button id="right" aria-label="Right" disabled>→</button>
 <button id="interrupt" disabled>Ctrl+C</button></div><button id="stop" disabled>Stop terminal</button></footer>
 </section>
-<p>No network or host files. Closing the page discards this workspace. The Relay can see your session. Do not enter secrets.</p>
+{{if .Private}}<p>Device project · up to 5 minutes. {{if .ProjectWrite}}Edits persist after you disconnect. {{end}}The Relay can see your session. Do not enter secrets.</p>{{else}}<p>No network or host files. Closing the page discards this workspace. The Relay can see your session. Do not enter secrets.</p>{{end}}
 <noscript>Terminal input requires JavaScript. The session will close automatically.</noscript>
 </main></body></html>`))

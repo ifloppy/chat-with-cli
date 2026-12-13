@@ -4,6 +4,7 @@
   "use strict";
   const get = id => document.getElementById(id);
   const scope = get("session").dataset, screen = get("screen");
+  const ownerMode = scope.mode === "owner";
   const nonce = document.currentScript.nonce;
   // xterm creates styles for its cell metrics and palette. Give only the
   // renderer its own document facade; do not loosen CSP or patch the page.
@@ -46,11 +47,13 @@
     timer = setTimeout(resize, 100);
   });
   async function post(action, fields = {}, leaving = false) {
-    const body = new URLSearchParams({
+    const body = new URLSearchParams(ownerMode ? {session: scope.id, ...fields} : {
       csrf_token: scope.csrf, route: scope.route, grant_id: scope.grant, session: scope.id, ...fields
     });
     const signal = AbortSignal.timeout(6000);
-    const res = await fetch("/account/workbench/terminal/" + action, {
+    const prefix = ownerMode ? "/account/private-terminal/" : "/account/workbench/terminal/";
+    const res = await fetch(prefix + action, {
+      headers: ownerMode ? {"X-CWC-Owner-CSRF": scope.csrf} : {},
       method: "POST", body, credentials: "same-origin", cache: "no-store",
       redirect: "error", keepalive: leaving,
       signal: leaving ? signal : AbortSignal.any([signal, controller.signal])
@@ -69,7 +72,7 @@
     term.dispose();
     screen.replaceChildren();
   }
-  const lost = () => { if (active) end("Session ended. Return to Workbench to start again."); };
+  const lost = () => { if (active) end(ownerMode ? "Session ended. Request new device approval to start again." : "Session ended. Return to Workbench to start again."); };
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
   // Absorb bursts while staying below the existing 480/min operation quota.
   // Never retry an ambiguous write: the PTY may already have consumed it.

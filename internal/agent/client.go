@@ -21,6 +21,7 @@ import (
 )
 
 type Client struct {
+	PrivateTerminal  *PrivateTerminalConfig     // explicit private project capability, never from a guest grant
 	Workbench        protocol.WorkbenchHandlers // nil unless explicitly enrolled on this device
 	Engine           *engine.Engine
 	URL              string
@@ -202,7 +203,7 @@ func (c *Client) Run(ctx context.Context) error {
 			err = dialErr
 			if err == nil {
 				conn.SetReadLimit(32 << 20)
-				err = c.serve(ctx, conn)
+				err = c.serve(ctx, conn, token)
 				diagnostics.report("websocket-ended", err, nil)
 				// A transport disconnect is not an authorization revocation. Detached
 				// tasks intentionally survive so a reconnect can resume observing and
@@ -329,9 +330,10 @@ func agentURLForRoute(base, device, deviceID string) (string, error) {
 	return u.String(), nil
 }
 
-func (c *Client) serve(parent context.Context, conn *websocket.Conn) error {
+func (c *Client) serve(parent context.Context, conn *websocket.Conn, socketToken string) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	owner := c.ownerShellSocket(socketToken)
 	workbenchCtx := ctx
 	if len(c.Workbench) > 0 {
 		var stop context.CancelFunc
@@ -342,7 +344,7 @@ func (c *Client) serve(parent context.Context, conn *websocket.Conn) error {
 	sem := make(chan struct{}, 32)
 	var batches sync.Map // request ID to context.CancelFunc
 
-	if err := c.sendCapabilities(ctx, conn); err != nil {
+	if err := c.sendCapabilities(ctx, conn, owner != nil); err != nil {
 		return err
 	}
 
@@ -378,6 +380,9 @@ func (c *Client) serve(parent context.Context, conn *websocket.Conn) error {
 			continue
 		}
 		callCtx := ctx
+		if request.Method == protocol.OwnerShellMethod && owner != nil {
+			callCtx = context.WithValue(ctx, ownerSocketKey{}, owner)
+		}
 		if protocol.WorkbenchMethod(request.Method).Valid() {
 			callCtx = workbenchCtx
 		}
@@ -421,7 +426,7 @@ func gatewayFeatures(eng *engine.Engine) []string {
 	return nil
 }
 
-func (c *Client) sendCapabilities(ctx context.Context, conn *websocket.Conn) error {
+func (c *Client) sendCapabilities(ctx context.Context, conn *websocket.Conn, privateTerminal bool) error {
 	cfg := c.Engine.Config()
 	features := append(gatewayFeatures(c.Engine), protocol.FeatureRPCCancel, "fs_read_image_v1")
 	if c.Identity != nil && c.DeviceID == c.Identity.ID() {
@@ -430,6 +435,9 @@ func (c *Client) sendCapabilities(ctx context.Context, conn *websocket.Conn) err
 				features = append(features, string(method))
 			}
 		}
+	}
+	if privateTerminal {
+		features = append(features, protocol.OwnerShellMethod)
 	}
 	if c.Engine.AndroidComputerUse() {
 		features = append(features, "android_computer_use_v1")
@@ -456,6 +464,9 @@ func (c *Client) sendCapabilities(ctx context.Context, conn *websocket.Conn) err
 }
 
 func (c *Client) handle(ctx context.Context, request protocol.Request) protocol.Response {
+	if request.Method == protocol.OwnerShellMethod {
+		return c.handleOwnerShell(ctx, request)
+	}
 	if method := protocol.WorkbenchMethod(request.Method); method.Valid() {
 		return c.handleWorkbench(ctx, method, request)
 	}

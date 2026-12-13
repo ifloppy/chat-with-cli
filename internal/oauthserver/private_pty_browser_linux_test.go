@@ -28,7 +28,8 @@ func TestPrivatePTYBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	overlay, err := json.Marshal(map[string]map[string]string{"Replace": {
-		filepath.Join(dir, "private_pty_loopback.go"): filepath.Join(dir, "testdata", "private_pty_loopback.go"),
+		filepath.Join(dir, "..", "engine", "private_pty_observer.go"): filepath.Join(dir, "testdata", "private_pty_observer.go"),
+		filepath.Join(dir, "private_pty_loopback.go"):                 filepath.Join(dir, "testdata", "private_pty_loopback.go"),
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +47,7 @@ func TestPrivatePTYBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, end := range []string{"revoke", "disconnect"} {
+	for _, end := range []string{"revoke", "disconnect", "logout"} {
 		t.Run(end, func(t *testing.T) {
 			cmd := exec.CommandContext(ctx, cli, "test-private-pty-loopback")
 			cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "HOME=" + tmp, "PYTHONPATH=" + strings.TrimSpace(string(site)), "PYTHONDONTWRITEBYTECODE=1", "CWC_TEST_PRIVATE_END=" + end}
