@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/ifloppy/chat-with-cli/internal/ownerdesktop"
 	"golang.org/x/sys/unix"
 )
 
@@ -256,9 +257,18 @@ func (d *currentDesktop) Frame(ctx context.Context) ([]byte, error) {
 	}
 }
 
-type currentDesktopInput struct {
-	Op, Key string
-	X, Y    int
+type currentDesktopInput = ownerdesktop.Input
+
+func (d *currentDesktop) Done() <-chan struct{} { return d.done }
+
+// The owner controller uses the same portal session for every operation.
+// Keep this adapter private until a trusted private transport exists.
+func (s *currentDesktopSource) openDevice(ctx context.Context) (ownerdesktop.Device, error) {
+	d, err := s.Start(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return d, nil
 }
 
 // Input never renews the lease. A stalled or unseen screen cannot accept

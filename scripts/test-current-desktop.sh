@@ -3,19 +3,30 @@
 # race-instrumented test, then generate two independent color bars in tmpfs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+browser=()
+case ${1:-} in
+  "") ;;
+  --browser)
+    driver=${CWC_TEST_PLAYWRIGHT_DRIVER:-$(python3 -B -P -c 'from importlib.util import find_spec; from pathlib import Path; print(Path(find_spec("playwright").origin).parent / "driver/package")')}
+    [[ "$driver" = /* && -f "$driver/index.js" && -d "$driver/lib" && -x /usr/lib/chromium/chromium ]]
+    browser=(--ro-bind "$driver" /test-driver --ro-bind "$PWD/scripts/test-current-browser.cjs" /test-browser.cjs
+             --setenv CWC_CURRENT_DESKTOP_BROWSER 1 --ro-bind /etc/fonts /etc/fonts)
+    ;;
+  *) echo "usage: $0 [--browser]" >&2; exit 2 ;;
+esac
 tmp=$(mktemp -d)
 trap 'rm -f -- "$tmp/engine.test"; rmdir "$tmp"' EXIT
 GOPROXY=off go test -race -c -o "$tmp/engine.test" ./internal/engine
 exec 6<<<"tester:x:$(id -u):$(id -g):Fixture:/home/test:/usr/bin/sh"
 exec 7<<<"tester:x:$(id -g):"
-timeout 55s /usr/bin/bwrap --unshare-all --die-with-parent --new-session --cap-drop ALL --clearenv \
+timeout 115s /usr/bin/bwrap --unshare-all --die-with-parent --new-session --cap-drop ALL --clearenv \
   --ro-bind /usr /usr --file 6 /etc/passwd --file 7 /etc/group \
   --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 \
-  --proc /proc --dev /dev --size 134217728 --tmpfs /tmp \
+  --proc /proc --dev /dev --size 268435456 --tmpfs /tmp \
   --dir /run --perms 0700 --dir /run/test --dir /home --perms 0700 --dir /home/test \
   --chdir /tmp --setenv HOME /home/test --setenv XDG_RUNTIME_DIR /run/test \
   --setenv PATH /usr/bin --setenv LANG C.UTF-8 --setenv CWC_CURRENT_DESKTOP_FIXTURE 1 \
-  --ro-bind "$tmp/engine.test" /engine.test -- /usr/bin/dbus-run-session -- /usr/bin/sh -s <<'SH'
+  "${browser[@]}" --ro-bind "$tmp/engine.test" /engine.test -- /usr/bin/dbus-run-session -- /usr/bin/sh -s <<'SH'
 set -eu
 [ "$XDG_RUNTIME_DIR" = /run/test ] && ! env | grep -q '^WAYLAND_DISPLAY=' && ! env | grep -q '^DISPLAY=' || exit 1
 gst-inspect-1.0 pipewiresrc >/dev/null 2>&1
@@ -39,6 +50,6 @@ for color in ('red', 'blue'):
     node, serial = sources['cwc_mock_' + color]
     os.environ[color.upper() + '_ID'] = str(node)
     os.environ[color.upper() + '_SERIAL'] = str(serial)
-os.execv('/engine.test', ['/engine.test','-test.run=^TestCurrentDesktop', '-test.v','-test.timeout=40s'])
+os.execv('/engine.test', ['/engine.test','-test.run=^TestCurrentDesktop', '-test.v','-test.timeout=100s'])
 PY
 SH

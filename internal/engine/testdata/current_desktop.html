@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf" content="{{.Token}}">
+<title>当前桌面 · CWC 私有测试</title>
+<style nonce="{{.Nonce}}">
+:root { font: 16px/1.5 system-ui,sans-serif; color: #122549; background: #f9fbff }
+body { margin: 0 auto; padding: 20px; max-width: 1280px }
+header { display: flex; align-items: center; flex-wrap: wrap; gap: 12px }
+h1 { margin: 0; font-size: 1.25rem }
+p { margin: 10px 0 16px }
+button { min-height: 44px; padding: 0 16px; background: #174dd2; color: white; font: inherit; border: 0; border-radius: 10px; cursor: pointer }
+#stop { background: #b51a36 }
+#status { color: #255865; margin-right: auto }
+canvas { display: block; max-width: 100%; max-height: 72vh; margin: auto; touch-action: manipulation; background: #162235 }
+[hidden] { display: none }
+</style>
+<script defer src="/current/controller.js"></script>
+</head>
+<body>
+<header>
+<h1>当前桌面 · 测试设备</h1>
+<span role="status" id="status">尚未连接</span>
+<button id="start" type="button">请求控制当前桌面</button>
+<button id="stop" type="button" hidden>结束控制</button>
+</header>
+<p>这里测试的是当前屏幕和键鼠控制，不是隔离应用。需在设备端确认选屏。点击画面后可输入单个按键，按 Esc 或切换标签页立即结束。</p>
+<canvas id="screen" hidden tabindex="0" aria-label="当前桌面画面"></canvas>
+</body>
+</html>
