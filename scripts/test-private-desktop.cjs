@@ -3,11 +3,13 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { chromium } = require("/test-driver");
-const [origin, mode] = process.argv.slice(2);
+const [origin, fullMode] = process.argv.slice(2);
+const host = fullMode.startsWith("site-");
+const mode = fullMode.replace(/^site-/, "");
 assert.match(origin, /^https:\/\/127\.0\.0\.1:\d+$/);
 assert.equal(process.env.XDG_RUNTIME_DIR, "/run/test");
 assert(!process.env.WAYLAND_DISPLAY && !process.env.DISPLAY);
-const path = origin + "/account/private-desktop";
+const path = origin + (host ? "/account/host-desktop" : "/account/private-desktop");
 
 async function run() {
   const browser = await chromium.launch({
@@ -44,11 +46,24 @@ async function run() {
     const other = await login();
     const page = await login();
     const logoutCSRF = await page.locator('form[action="/admin/logout"] input[name="csrf_token"]').inputValue();
-    assert((await page.goto(path)).ok());
+    if (host) {
+      assert((await page.goto(origin+"/account")).ok());
+      assert.equal(await page.locator("[data-host-desktop]").count(), 1);
+      assert((await page.goto(origin+"/account/workbench")).ok());
+      const entry = page.locator("[data-host-desktop]");
+      assert.equal(await entry.count(), 1);
+      await entry.click();
+      await page.waitForURL(path);
+    } else assert((await page.goto(path)).ok());
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const token = await page.locator("meta[name=csrf]").getAttribute("content");
     const start = page.locator("#start");
     const approval = {confirm:"yes",purpose:"current-desktop-v1",input:"yes",route:await start.getAttribute("data-route")};
+    if (host) {
+      approval.purpose = "host-desktop-v1";
+      approval.password = process.env.TEST_PASSWORD;
+      await page.locator("#password").fill(approval.password);
+    }
     const post = (tab, action, fields, csrf = token) => tab.evaluate(async ({path, action, fields, csrf}) => {
       const result = await fetch(path + "/" + action, {method:"POST",
         headers:{"X-CWC-Owner-CSRF":csrf}, body:new URLSearchParams(fields)});
@@ -60,11 +75,22 @@ async function run() {
     assert.equal(await post(page, "approve", approval, "bad"), 403);
     assert.equal(await post(page, "approve", {...approval, purpose:"owner-shell-v1"}), 403);
     assert.equal(await post(page, "approve", {...approval, method:"other"}), 403);
+    if (host) {
+      assert.equal(await post(page, "approve", {...approval, password:"not-the-password"}), 403);
+      assert.equal(await post(page, "approve", {...approval, purpose:"current-desktop-v1"}), 403);
+    }
     const screen = page.locator("#screen");
     assert(await screen.isHidden());
-    const approved = page.waitForResponse(r => r.url().endsWith("/approve"));
+    const approved = mode==="abort" ? null : page.waitForResponse(r => r.url().endsWith("/approve"));
     await start.click();
-    if (mode === "deny" || mode === "portal-denied") {
+    if (mode === "abort") {
+      await page.waitForTimeout(300);
+      assert.equal(await page.evaluate(async ()=>(await fetch("/fixture/check-exclusive",{credentials:"omit"})).status),204);
+      const stopped=page.waitForResponse(r=>r.url().endsWith("/stop"));
+      await page.locator("#stop").click();
+      assert.equal((await stopped).status(),204);
+      await page.getByText("已结束控制", {exact:true}).waitFor();
+    } else if (mode === "deny" || mode === "portal-denied") {
       assert.equal((await approved).status(), 403);
       await page.getByText("未获得设备授权", {exact:true}).waitFor();
     } else {
@@ -86,6 +112,22 @@ async function run() {
       const typed=page.waitForResponse(r=>r.url().endsWith("/input"));
       await page.keyboard.press("a");
       assert.equal((await typed).status(),204);
+      if (host) {
+        assert.equal(await page.locator("#password").inputValue(),"");
+        assert.equal(await page.evaluate(async ()=>(await fetch("/fixture/check-exclusive",{credentials:"omit"})).status),204);
+      }
+      if (host && mode === "stop") {
+        const box = await screen.boundingBox();
+        await page.mouse.move(box.x + box.width/2, box.y + box.height/2);
+        const wheel=page.waitForResponse(r=>r.url().endsWith("/input"));
+        await page.mouse.wheel(0,100);
+        assert.equal((await wheel).status(),204);
+        const drag=page.waitForResponse(r=>r.url().endsWith("/input"));
+        await page.mouse.down();
+        await page.mouse.move(box.x+box.width/2+80, box.y+box.height/2+40);
+        await page.mouse.up();
+        assert.equal((await drag).status(),204);
+      }
       if (mode === "logout") {
         const ok = await page.evaluate(async csrf => (await fetch("/admin/logout", {
           method:"POST", body:new URLSearchParams({csrf_token:csrf})})).ok, logoutCSRF);

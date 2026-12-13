@@ -120,7 +120,7 @@ func (c *Client) runPrivateDesktop(parent context.Context, endpoint string) erro
 				return errOwnerDesktop
 			}
 			ch := f.Scope
-			if ch.Origin != binding.Origin || ch.OwnerID != binding.OwnerID || ch.Route != "id/"+c.DeviceID || ch.ConnectionID != connection {
+			if ch.Purpose != deviceidentity.CurrentDesktop || ch.Origin != binding.Origin || ch.OwnerID != binding.OwnerID || ch.Route != "id/"+c.DeviceID || ch.ConnectionID != connection {
 				return errOwnerDesktop
 			}
 			var reply protocol.DesktopReply

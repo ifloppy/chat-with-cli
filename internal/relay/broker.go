@@ -39,6 +39,8 @@ const (
 
 type peer struct {
 	desktop        bool
+	hostGrant      string // guarded by Broker.mu; never displace a managed peer during local approval/control
+	hostUntil      int64
 	connectionID   string
 	device         string
 	broker         *Broker
@@ -144,7 +146,7 @@ func (b *Broker) DeviceSupportsFeature(device, feature string) bool {
 }
 
 func (b *Broker) Call(ctx context.Context, device, method string, raw json.RawMessage) (json.RawMessage, error) {
-	if protocol.WorkbenchMethod(method).Valid() || method == protocol.OwnerShellMethod || method == protocol.HostShellMethod || method == protocol.OwnerDesktopMethod {
+	if protocol.WorkbenchMethod(method).Valid() || method == protocol.OwnerShellMethod || method == protocol.HostShellMethod || method == protocol.OwnerDesktopMethod || method == protocol.HostDesktopMethod {
 		return nil, errors.New("workbench methods are not MCP tools")
 	}
 	return b.call(ctx, device, method, raw, "")
@@ -464,9 +466,10 @@ func (b *Broker) acceptAgent(w http.ResponseWriter, r *http.Request, device stri
 func (b *Broker) acceptPeer(w http.ResponseWriter, r *http.Request, device string, desktop bool) {
 	b.mu.RLock()
 	prior, replacing := b.peers[device]
+	reserved := replacing && (desktop || prior.desktop || prior.hostUntil > time.Now().Unix())
 	full := len(b.peers) >= b.maxConnections
 	b.mu.RUnlock()
-	if replacing && (desktop || prior.desktop) {
+	if reserved {
 		http.Error(w, "device already connected; close the existing Agent before switching", http.StatusConflict)
 		return
 	}
@@ -475,7 +478,7 @@ func (b *Broker) acceptPeer(w http.ResponseWriter, r *http.Request, device strin
 		return
 	}
 	connection := protocol.NewID()
-	if desktop {
+	if desktop || strings.HasPrefix(device, "id/") && r.Header.Get(protocol.HostDesktopRequestHeader) == "1" {
 		w.Header().Set(protocol.DesktopConnectionHeader, connection)
 	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{})
@@ -492,7 +495,7 @@ func (b *Broker) acceptPeer(w http.ResponseWriter, r *http.Request, device strin
 
 	b.mu.Lock()
 	old := b.peers[device]
-	if old != nil && (old.desktop || desktop) {
+	if old != nil && (old.desktop || desktop || old.hostUntil > time.Now().Unix()) {
 		b.mu.Unlock()
 		p.close("device already connected")
 		return

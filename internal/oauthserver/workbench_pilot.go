@@ -175,6 +175,7 @@ type workbenchPage struct {
 	Options         []workbenchFeatureChoice
 	Ready, Outgoing bool
 	HostDevice      string
+	HostDisplay     string
 }
 
 func (p workbenchPage) Text(en, zh string) string {
@@ -205,6 +206,7 @@ func (p *workbenchPilot) page(w http.ResponseWriter, r *http.Request) {
 	data := workbenchPage{Locale: locale, Options: p.choices(p.available), CSRF: p.access.csrfToken(handle)}
 	provider := s.statusProvider
 	host := s.hostTerminal
+	desktop := s.hostDesktop
 	deviceName := func(route string) string {
 		if name := s.deviceRecords[route].DisplayName; name != "" {
 			return name
@@ -265,6 +267,9 @@ func (p *workbenchPilot) page(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, row := range data.Targets {
 		data.Ready = data.Ready || row.Offered != 0
+		if desktop.Enabled && user == desktop.OwnerID && row.Route == desktop.Route && (row.State == "online" || row.State == "not-enabled") && slices.Contains(statuses[row.Route].Capabilities.Features, "host-desktop-v1") {
+			data.HostDisplay = row.Device
+		}
 		if host.Enabled && user == host.OwnerID && row.Route == host.Route && (row.State == "online" || row.State == "not-enabled") &&
 			slices.Contains(statuses[row.Route].Capabilities.Features, "host-shell-v1") {
 			data.HostDevice = row.Device

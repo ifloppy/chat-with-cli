@@ -25,6 +25,7 @@ import (
 // private connection. Never derive these values from browser request fields
 // or the challenge itself. Cancel the parent on replacement or local opt-out.
 type PrivateDesktopBinding struct {
+	Host                          bool // distinct pinned, managed Agent authority; never inferred from the challenge
 	Enabled                       bool
 	Origin, OwnerID, ConnectionID string
 	Active                        func() bool
@@ -83,10 +84,14 @@ func (e *Engine) RequestPrivateDesktop(parent context.Context, binding PrivateDe
 
 func (e *Engine) requestPrivateDesktop(parent context.Context, b PrivateDesktopBinding, c deviceidentity.OwnerChallenge,
 	id *deviceidentity.Identity, token string, launch desktopPrompt) (*PrivateDesktopConsent, error) {
+	purpose := deviceidentity.CurrentDesktop
+	if b.Host {
+		purpose = deviceidentity.HostDesktop
+	}
 	if e == nil || parent == nil || parent.Err() != nil || !b.Enabled || b.Active == nil || !b.Active() ||
 		!e.cfg.AllowComputerControl || strings.TrimSpace(e.cfg.KillSwitchPath) == "" || e.killSwitchActive() ||
 		os.Getuid() == 0 || os.Getenv("XDG_SESSION_TYPE") != "wayland" || !strings.HasPrefix(os.Getenv("DBUS_SESSION_BUS_ADDRESS"), "unix:") ||
-		b.OwnerID != c.OwnerID || b.ConnectionID != c.ConnectionID || b.Origin != c.Origin || c.Purpose != deviceidentity.CurrentDesktop ||
+		b.OwnerID != c.OwnerID || b.ConnectionID != c.ConnectionID || b.Origin != c.Origin || c.Purpose != purpose ||
 		token == "" || id == nil || !c.CanApprove(id.PublicKey()) {
 		return nil, errCurrentDesktop
 	}
@@ -121,7 +126,7 @@ func (e *Engine) requestPrivateDesktop(parent context.Context, b PrivateDesktopB
 	}
 	// Only this branch is allowed to sign. No credentials enter Qt.
 	proof, err := id.ApproveOwnerChallenge(c, deviceidentity.OwnerDecision{Approved: true, Shown: c, Origin: b.Origin,
-		Purpose: deviceidentity.CurrentDesktop, AllowInput: true}, token)
+		Purpose: purpose, AllowInput: true}, token)
 	if err != nil || ctx.Err() != nil || !c.Verify(d.key, proof) {
 		cancel()
 		return nil, errCurrentDesktop

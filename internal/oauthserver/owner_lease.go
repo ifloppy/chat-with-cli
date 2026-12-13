@@ -40,7 +40,7 @@ func (s *Server) preparePrivateOwner(r *http.Request, b *relay.Broker, cfg priva
 	if !cfg.Enabled || cfg.OwnerID == "" || cfg.Route == "" || b == nil || r == nil || r.Method != http.MethodGet ||
 		r.Host != s.base.Host || r.URL.RawQuery != "" || len(r.Header.Values("Authorization")) != 0 ||
 		cfg.ProjectWrite && (cfg.Purpose != deviceidentity.OwnerShell || !cfg.AllowInput) ||
-		!(cfg.Purpose == deviceidentity.OwnerShell || (cfg.Purpose == deviceidentity.HostShell || cfg.Purpose == deviceidentity.CurrentDesktop) && cfg.AllowInput) {
+		!(cfg.Purpose == deviceidentity.OwnerShell || (cfg.Purpose == deviceidentity.HostShell || cfg.Purpose == deviceidentity.HostDesktop || cfg.Purpose == deviceidentity.CurrentDesktop) && cfg.AllowInput) {
 		return nil
 	}
 	cookies := r.CookiesNamed(sessionCookie)
@@ -55,7 +55,7 @@ func (s *Server) preparePrivateOwner(r *http.Request, b *relay.Broker, cfg priva
 	}
 	s.mu.Lock()
 	g.key, _ = deviceidentity.DecodePublicKey(s.deviceRecords[cfg.Route].DevicePublicKey)
-	if cfg.Purpose == deviceidentity.HostShell {
+	if cfg.Purpose == deviceidentity.HostShell || cfg.Purpose == deviceidentity.HostDesktop {
 		g.passwordVersion = tokenKey(s.users[cfg.OwnerID].PasswordHash)
 	}
 	allowed := g.validLocked("", now)
@@ -84,9 +84,14 @@ func (g *privateOwnerRequest) validLocked(fingerprint string, now time.Time) boo
 	session, ok := s.sessions[g.session]
 	_, recovery := s.ephemeralSessions[g.session]
 	age := now.Sub(time.Unix(session.LastReauthAt, 0))
-	if c.Purpose == deviceidentity.HostShell {
+	if c.Purpose == deviceidentity.HostShell || c.Purpose == deviceidentity.HostDesktop {
 		pin := s.hostTerminal
-		if s.cfg.Mode != ModePublic || !pin.Enabled || pin.OwnerID != c.OwnerID || pin.Route != c.Route ||
+		pinned := pin.Enabled && pin.OwnerID == c.OwnerID && pin.Route == c.Route
+		if c.Purpose == deviceidentity.HostDesktop {
+			d := s.hostDesktop
+			pinned = d.Enabled && d.OwnerID == c.OwnerID && d.Route == c.Route && d.Origin == c.Origin && d.Origin == "https://"+s.base.Host
+		}
+		if s.cfg.Mode != ModePublic || !pinned ||
 			!c.AllowInput || c.ProjectWrite || g.passwordVersion == "" || s.users[c.OwnerID].PasswordHash == "" ||
 			tokenKey(s.users[c.OwnerID].PasswordHash) != g.passwordVersion {
 			return false
@@ -137,7 +142,7 @@ func (g *privateOwnerRequest) confirmBrowser(r *http.Request) (deviceidentity.Ow
 		return deviceidentity.OwnerChallenge{}, false
 	}
 	fields := 4
-	if g.challenge.Purpose == deviceidentity.HostShell {
+	if g.challenge.Purpose == deviceidentity.HostShell || g.challenge.Purpose == deviceidentity.HostDesktop {
 		fields++
 		if len(r.PostForm["password"]) != 1 || r.PostForm.Get("password") == "" {
 			return deviceidentity.OwnerChallenge{}, false
@@ -165,7 +170,7 @@ func (g *privateOwnerRequest) confirmBrowser(r *http.Request) (deviceidentity.Ow
 			return deviceidentity.OwnerChallenge{}, false
 		}
 	}
-	if g.challenge.Purpose == deviceidentity.HostShell {
+	if g.challenge.Purpose == deviceidentity.HostShell || g.challenge.Purpose == deviceidentity.HostDesktop {
 		g.s.mu.Lock()
 		user := g.s.users[g.challenge.OwnerID]
 		ok := g.validLocked("", time.Now()) && time.Now().Unix() < g.challenge.ConfirmBy
@@ -197,7 +202,7 @@ func (g *privateOwnerRequest) confirmDevice(parent context.Context, proof device
 	}
 	c := g.challenge
 	gone, ok := g.broker.MatchOwnerLink(c.Route, c.ConnectionID, proof.Fingerprint)
-	if !ok {
+	if !ok || c.Purpose == deviceidentity.HostDesktop && !g.broker.HasDesktopLink(c) {
 		return nil
 	}
 	g.s.mu.Lock()
@@ -269,7 +274,7 @@ func (l *privateOwnerLease) allows(r *http.Request, action privateOwnerAction) b
 	c := l.request.challenge
 	switch action {
 	case ownerView, ownerInput:
-		return c.Purpose == deviceidentity.CurrentDesktop
+		return c.Purpose == deviceidentity.CurrentDesktop || c.Purpose == deviceidentity.HostDesktop
 	case ownerRead:
 		return c.Purpose == deviceidentity.OwnerShell || c.Purpose == deviceidentity.HostShell
 	case ownerWrite, ownerResize:
@@ -282,7 +287,7 @@ func (l *privateOwnerLease) allows(r *http.Request, action privateOwnerAction) b
 }
 
 func (l *privateOwnerLease) desktop(r *http.Request) (ownerdesktop.Resource, ownerdesktop.Lease, bool) {
-	if l == nil || l.request.challenge.Purpose != deviceidentity.CurrentDesktop || !l.request.browser(r) || !l.live() || l.consumed.Load() {
+	if l == nil || (l.request.challenge.Purpose != deviceidentity.CurrentDesktop && l.request.challenge.Purpose != deviceidentity.HostDesktop) || !l.request.browser(r) || !l.live() || l.consumed.Load() {
 		return ownerdesktop.Resource{}, ownerdesktop.Lease{}, false
 	}
 	c := l.request.challenge

@@ -141,6 +141,13 @@ func (f *currentPortalStub) NotifyPointerButton(session dbus.ObjectPath, _ map[s
 	f.events <- fmt.Sprintf("button %d", down)
 	return nil
 }
+func (f *currentPortalStub) NotifyPointerAxisDiscrete(session dbus.ObjectPath, _ map[string]dbus.Variant, axis uint32, steps int32) *dbus.Error {
+	if session != testPortalPath || axis != 0 || steps != 1 && steps != -1 {
+		return dbus.MakeFailedError(errCurrentDesktop)
+	}
+	f.events <- fmt.Sprintf("wheel %d", steps)
+	return nil
+}
 func (f *currentPortalStub) NotifyKeyboardKeysym(session dbus.ObjectPath, _ map[string]dbus.Variant, sym int32, down uint32) *dbus.Error {
 	if session != testPortalPath {
 		return dbus.MakeFailedError(errCurrentDesktop)
@@ -162,7 +169,7 @@ func newPortalStub(t *testing.T, color string, deny bool) *currentPortalStub {
 	if id == 0 || serial == 0 {
 		t.Fatal("no synthetic source")
 	}
-	f := &currentPortalStub{conn: c, id: uint32(id), serial: serial, deny: deny, events: make(chan string, 16)}
+	f := &currentPortalStub{conn: c, id: uint32(id), serial: serial, deny: deny, events: make(chan string, 32)}
 	t.Cleanup(func() {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -334,5 +341,18 @@ func TestCurrentDesktopPortalFixture(t *testing.T) {
 				t.Fatal("cached frame available after exit")
 			}
 		})
+	}
+}
+
+func TestCurrentDesktopBalancedRelease(t *testing.T) {
+	released := 0
+	if balancedDesktopInput(func() error { return context.Canceled }, func(ctx context.Context) error {
+		if _, ok := ctx.Deadline(); !ok || ctx.Err() != nil {
+			t.Fatal("release must be live and bounded")
+		}
+		released++
+		return nil
+	}) != context.Canceled || released != 1 {
+		t.Fatal("failed gesture was not released")
 	}
 }

@@ -38,7 +38,12 @@ from PySide6.QtTest import QTest
 app, window = create_window()
 assert app.platformName() == 'offscreen'
 target = window.stop if sys.argv[1] == "deny" else window.allow
-QTimer.singleShot(600, lambda: QTest.mouseClick(target, Qt.MouseButton.LeftButton))
+if window.code and sys.argv[1] != "deny":
+    def localcode():
+        assert not window.allow.isEnabled()
+        window.entry.setText(window.code)
+    QTimer.singleShot(300, localcode)
+QTimer.singleShot(800, lambda: QTest.mouseClick(target, Qt.MouseButton.LeftButton))
 sys.exit(app.exec())
 `
  cmd:=exec.CommandContext(ctx,"/usr/bin/python3","-I","-B","-u","-c",qt,os.Getenv("CWC_QT_ACTION"))

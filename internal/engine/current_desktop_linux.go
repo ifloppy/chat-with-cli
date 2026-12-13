@@ -22,9 +22,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Device-side prototype only. No CLI, MCP or workbench route registers it.
-// Any eventual transport must require private owner-only authorization and
-// cancel the connection context on revocation. No credentials enter this API.
+// Device-side owner transport only. No MCP or invitation can register a
+// stream. Cancel the signed session on revocation; no credentials enter here.
 type currentDesktopSource struct {
 	enabled bool // explicit per-device opt-in; never derived from a profile
 	engine  *Engine
@@ -262,7 +261,7 @@ type currentDesktopInput = ownerdesktop.Input
 func (d *currentDesktop) Done() <-chan struct{} { return d.done }
 
 // The owner controller uses the same portal session for every operation.
-// Keep this adapter private until a trusted private transport exists.
+// Both owner transports require a fresh selection.
 func (s *currentDesktopSource) openDevice(ctx context.Context) (ownerdesktop.Device, error) {
 	d, err := s.Start(ctx)
 	if err != nil {
@@ -289,17 +288,42 @@ func (d *currentDesktop) Input(parent context.Context, in currentDesktopInput) e
 	p := d.p
 	var err error
 	switch in.Op {
-	case "click", "move":
-		if in.X < 0 || in.Y < 0 || in.X >= d.width || in.Y >= d.height {
+	case "click", "move", "wheelUp", "wheelDown", "drag":
+		onScreen := func(x, y int) bool { return x >= 0 && y >= 0 && x < d.width && y < d.height }
+		if !onScreen(in.X, in.Y) || (in.Op == "drag" && !onScreen(in.X2, in.Y2)) {
 			return errCurrentDesktop
 		}
-		x, y := scalePortalPoint(in.X, in.Y, d.width, d.height, p.streamWidth, p.streamHeight)
-		err = p.notify(ctx, "NotifyPointerMotionAbsolute", p.session, emptyPortalOptions(), p.streamID, x, y)
-		if err == nil && in.Op == "click" {
-			button, _ := portalButtonCode("left")
-			if err = p.notify(ctx, "NotifyPointerButton", p.session, emptyPortalOptions(), button, uint32(1)); err == nil {
-				err = p.notify(ctx, "NotifyPointerButton", p.session, emptyPortalOptions(), button, uint32(0))
+		move := func(px, py int) error {
+			x, y := scalePortalPoint(px, py, d.width, d.height, p.streamWidth, p.streamHeight)
+			return p.notify(ctx, "NotifyPointerMotionAbsolute", p.session, emptyPortalOptions(), p.streamID, x, y)
+		}
+		if err = move(in.X, in.Y); err != nil {
+			break
+		}
+		switch in.Op {
+		case "wheelUp", "wheelDown":
+			delta := int32(1)
+			if in.Op == "wheelUp" {
+				delta = -1
 			}
+			err = p.notify(ctx, "NotifyPointerAxisDiscrete", p.session, emptyPortalOptions(), uint32(0), delta)
+		case "click", "drag":
+			button, _ := portalButtonCode("left")
+			err = balancedDesktopInput(func() error {
+				if e := p.notify(ctx, "NotifyPointerButton", p.session, emptyPortalOptions(), button, uint32(1)); e != nil {
+					return e
+				}
+				if in.Op == "drag" {
+					for step := 1; step <= 4; step++ {
+						if e := move(in.X+(in.X2-in.X)*step/4, in.Y+(in.Y2-in.Y)*step/4); e != nil {
+							return e
+						}
+					}
+				}
+				return nil
+			}, func(release context.Context) error {
+				return p.notify(release, "NotifyPointerButton", p.session, emptyPortalOptions(), button, uint32(0))
+			})
 		}
 	case "key":
 		var sym uint32
@@ -313,9 +337,7 @@ func (d *currentDesktop) Input(parent context.Context, in currentDesktopInput) e
 			}
 			sym = runeKeysym(r[0])
 		}
-		if err = p.keysym(ctx, sym, true); err == nil {
-			err = p.keysym(ctx, sym, false)
-		}
+		err = balancedDesktopInput(func() error { return p.keysym(ctx, sym, true) }, func(release context.Context) error { return p.keysym(release, sym, false) })
 	default:
 		return errCurrentDesktop
 	}
@@ -324,6 +346,19 @@ func (d *currentDesktop) Input(parent context.Context, in currentDesktopInput) e
 		return errCurrentDesktop
 	}
 	return nil
+}
+
+// Never expose a separate "down" request. If cancellation races an uncertain
+// press, the only operation allowed after cancellation is this bounded release
+// on the same Portal session. Closing the session also ends input ownership.
+func balancedDesktopInput(press func() error, release func(context.Context) error) error {
+	err := press()
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	if end := release(ctx); err == nil {
+		err = end
+	}
+	return err
 }
 
 func (d *currentDesktop) Close() {

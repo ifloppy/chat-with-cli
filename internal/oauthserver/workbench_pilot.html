@@ -10,6 +10,8 @@
 </header>
 {{if .HostDevice}}<section class="wb-panel"><div class="wb-heading"><h2>{{.Text "Host terminal" "主机终端"}} · {{.HostDevice}}</h2><a class="button primary" href="/account/host-terminal" data-host-terminal>{{.Text "Open host terminal" "打开主机终端"}}</a></div>
 <p>{{.Text "Your real home and tools. Only you can request access, with your password and confirmation on the device. Not included in invitations." "进入本机用户的真实主目录、项目和工具环境。仅限设备所有者，需再次验证密码并在本机确认。邀请不会授予此权限。"}}</p></section>{{end}}
+{{if .HostDisplay}}<section class="wb-panel"><div class="wb-heading"><h2>{{.Text "Current desktop" "当前桌面"}} · {{.HostDisplay}}</h2><a class="button primary" href="/account/host-desktop" data-host-desktop>{{.Text "Control this screen" "控制当前桌面"}}</a></div>
+<p>{{.Text "Your active Wayland session. Requires your password, a one-time code and local screen selection. Not included in invitations." "当前登录的 Wayland 桌面。需再次验证密码，在本机输入确认码并选择屏幕。邀请不会授予此权限。"}}</p></section>{{end}}
 <div class="wb-features">
 {{range .Options}}
 <article class="wb-feature">

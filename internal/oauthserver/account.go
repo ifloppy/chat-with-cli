@@ -26,6 +26,7 @@ type accountDeviceView struct {
 	MCPURL       string
 	ProofBound   bool
 	HostTerminal bool
+	HostDesktop  bool
 }
 
 type accountSessionView struct {
@@ -90,6 +91,7 @@ var accountTemplate = template.Must(template.New("account").Funcs(template.FuncM
       <span class="device-toggle" data-i18n="Manage device">Manage device</span>
     </summary>
     <div class="device-action-list">
+      {{if .HostDesktop}}<a href="/account/host-desktop" class="button primary" data-host-desktop>当前桌面 · Live desktop</a>{{end}}
       {{if .HostTerminal}}<a href="/account/host-terminal" class="button primary" data-host-terminal>主机终端 · Host terminal</a>{{end}}
       <div class="device-editor">
         <div class="device-profile">
@@ -210,6 +212,7 @@ func (s *Server) accountData(r *http.Request, current User) accountPageData {
 	}
 	provider := s.statusProvider
 	hostPin := s.hostTerminal
+	desktopPin := s.hostDesktop
 	for route, owner := range s.devices {
 		if owner != current.ID {
 			continue
@@ -254,6 +257,7 @@ func (s *Server) accountData(r *http.Request, current User) accountPageData {
 				data.Devices[i].Online = status.Online
 				data.Devices[i].LastSeen = status.LastSeen
 				data.Devices[i].Capabilities = status.Capabilities
+				data.Devices[i].HostDesktop = data.PublicInstance && desktopPin.visible(current.ID, data.Devices[i])
 				data.Devices[i].HostTerminal = data.PublicInstance && hostPin.visible(current.ID, data.Devices[i])
 			}
 		}

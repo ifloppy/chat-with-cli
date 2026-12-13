@@ -2,6 +2,8 @@
 (() => {
   const start = document.querySelector("#start");
   const stop = document.querySelector("#stop");
+  const password = document.querySelector("#password");
+  const endpoint = password ? "/account/host-desktop/" : "/account/private-desktop/";
   const status = document.querySelector("#status");
   const screen = document.querySelector("#screen");
   const paint = screen.getContext("2d", {alpha: false});
@@ -13,10 +15,11 @@
   let receipt = "";
   let queue = Promise.resolve();
   let pending = 0;
+  let gesture = null;
 
   async function send(action, fields, timeout) {
     const ending = action === "stop";
-    const response = await fetch("/account/private-desktop/" + action, {
+    const response = await fetch(endpoint + action, {
       method: "POST",
       mode: "same-origin",
       credentials: "same-origin",
@@ -40,11 +43,17 @@
     screen.hidden = true;
     stop.hidden = true;
     status.textContent = reason === "denied" ? "未获得设备授权" : "已结束控制";
-    hint.textContent = "画面已清除。如需再次连接，请在设备上重新启动独占桌面 Agent，然后刷新本页。";
+    gesture = null;
+    hint.textContent = password ? "画面已清除。如需重试，请结束其他正在操作设备的任务，确认本机可用后刷新本页。" :
+      "画面已清除。如需再次连接，请在设备上重新启动独占桌面 Agent，然后刷新本页。";
     void send("stop", {}, 2000).catch(() => {});
   }
 
   async function refresh() {
+    if (gesture && performance.now() - gesture.at < 950) {
+      setTimeout(() => { if (active) void refresh(); }, 80);
+      return;
+    }
     try {
       const response = await send("frame", {}, 4000);
       const next = response.headers.get("X-CWC-Frame");
@@ -61,7 +70,8 @@
         screen.hidden = false;
         receipt = next;
         status.textContent = "正在控制当前桌面";
-        hint.textContent = "点击画面后可输入单个按键。按 Esc、离开此页或切换标签页会结束控制。";
+        hint.textContent = (password ? "左键点击、短拖动、滚轮和单键输入。" : "点击画面后可输入单个按键。") +
+          "按 Esc、离开此页或切换标签页会结束控制。";
       } finally {
         image.close();
       }
@@ -80,24 +90,66 @@
 
   start.addEventListener("click", async () => {
     if (active || start.hidden) return;
+    const intent = {confirm:"yes", purpose:start.dataset.purpose, route:start.dataset.route, input:"yes"};
+    if (password) {
+      if (!password.reportValidity()) return;
+      intent.password = password.value;
+      password.value = "";
+      password.disabled = true;
+      hint.textContent = "仅在本机 CWC 窗口输入本次确认码：" + start.dataset.code;
+    }
     active = true;
     start.hidden = true;
     stop.hidden = false;
     status.textContent = "等待设备端确认选屏";
     try {
-      await send("approve", {confirm:"yes", purpose:"current-desktop-v1", route:start.dataset.route, input:"yes"}, 152000);
+      const result = send("approve", intent, 152000);
+      delete intent.password;
+      await result;
       if (active) void refresh();
     } catch { end("denied"); }
   });
-  screen.addEventListener("click", event => {
+  function point(event) {
     const box = screen.getBoundingClientRect();
     const x = Math.floor((event.clientX - box.left) * screen.width / box.width);
     const y = Math.floor((event.clientY - box.top) * screen.height / box.height);
-    if (x >= 0 && y >= 0 && x < screen.width && y < screen.height) {
-      screen.focus();
-      input({op: "click", x, y});
-    }
-  });
+    return x >= 0 && y >= 0 && x < screen.width && y < screen.height ? {x, y} : null;
+  }
+  if (!password) {
+    screen.addEventListener("click", event => {
+      const p = point(event);
+      if (p) { screen.focus(); input({op:"click", ...p}); }
+    });
+  } else {
+    // The device sees only a complete gesture. Never send a held key or button.
+    screen.addEventListener("pointerdown", event => {
+      const p = point(event);
+      if (p && event.isPrimary && event.button === 0) {
+        screen.focus();
+        gesture = {p, id:event.pointerId, at:performance.now()};
+        screen.setPointerCapture(event.pointerId);
+      }
+    });
+    screen.addEventListener("lostpointercapture", () => { gesture = null; });
+    screen.addEventListener("pointerup", event => {
+      const start = gesture;
+      gesture = null;
+      const p = point(event);
+      if (!p || !start || start.id !== event.pointerId || performance.now() - start.at > 950) return;
+      if (Math.hypot(p.x - start.p.x, p.y - start.p.y) > 4) {
+        input({op:"drag", ...start.p, x2:p.x, y2:p.y});
+      } else input({op:"click", ...p});
+    });
+    let lastWheel = -Infinity;
+    screen.addEventListener("wheel", event => {
+      const p = point(event);
+      if (!p || event.ctrlKey || !event.deltaY) return;
+      event.preventDefault();
+      if (performance.now() - lastWheel < 85) return;
+      lastWheel = performance.now();
+      input({op:event.deltaY > 0 ? "wheelDown" : "wheelUp", ...p});
+    }, {passive:false});
+  }
   screen.addEventListener("keydown", event => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.repeat) return;
     const named = {Backspace: "BackSpace", ArrowLeft: "Left", ArrowRight: "Right", ArrowDown: "Down",

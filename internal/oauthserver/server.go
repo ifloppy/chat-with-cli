@@ -238,6 +238,7 @@ type Server struct {
 	mu                              sync.Mutex
 	workbenchEnabled                bool
 	hostTerminal                    HostTerminalConfig
+	hostDesktop                     HostDesktopConfig
 	clients                         map[string]Client
 	access                          map[string]tokenRecord
 	refresh                         map[string]tokenRecord

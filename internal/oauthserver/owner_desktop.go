@@ -71,6 +71,9 @@ func (s *Server) RegisterPrivateDesktop(mux *http.ServeMux, b *relay.Broker, c P
 		q.URL.Path, q.URL.RawPath, q.RequestURI = canonical, "", canonical
 		upgrade.ServeHTTP(w, q)
 	})
+	return h.register(mux, ownerDesktopPath)
+}
+func (h *ownerDesktop) register(mux *http.ServeMux, ownerDesktopPath string) error {
 	mux.HandleFunc("GET "+ownerDesktopPath, h.page)
 	mux.HandleFunc("GET "+ownerDesktopPath+"/client.js", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
@@ -87,7 +90,7 @@ func (s *Server) RegisterPrivateDesktop(mux *http.ServeMux, b *relay.Broker, c P
 
 func desktopDenied(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store")
-	http.Error(w, "Private desktop unavailable. Check your recent owner login and dedicated Agent connection.", http.StatusForbidden)
+	http.Error(w, "Desktop unavailable. Check your owner login and enabled Agent connection.", http.StatusForbidden)
 }
 
 func (h *ownerDesktop) page(w http.ResponseWriter, r *http.Request) {
@@ -101,7 +104,7 @@ func (h *ownerDesktop) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g := h.s.preparePrivateOwner(r, h.b, h.resource)
-	if g == nil || !h.b.DesktopReserved(h.resource.Route, g.challenge.ConnectionID) || !h.b.DeviceSupportsFeature(h.resource.Route, protocol.OwnerDesktopMethod) {
+	if g == nil || !h.b.HasDesktopLink(g.challenge) {
 		desktopDenied(w)
 		return
 	}
@@ -117,12 +120,13 @@ func (h *ownerDesktop) page(w http.ResponseWriter, r *http.Request) {
 	_ = ownerDesktopPage.Execute(w, struct {
 		Nonce, CSRF string
 		Request     deviceidentity.OwnerChallenge
-	}{nonce, g.csrf, g.challenge})
+		Host        bool
+	}{nonce, g.csrf, g.challenge, g.challenge.Purpose == deviceidentity.HostDesktop})
 }
 
 func (h *ownerDesktop) approve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	r.Body = http.MaxBytesReader(w, r.Body, 2048)
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	if !h.s.allowRate(r, "private-desktop-confirm", 12, time.Minute) || r.ParseForm() != nil {
 		desktopDenied(w)
 		return
@@ -211,7 +215,8 @@ func (h *ownerDesktop) action(w http.ResponseWriter, r *http.Request, op protoco
 		switch {
 		case f.Event == "key" && len(v) == 3:
 			f.Key = v.Get("key")
-		case (f.Event == "click" || f.Event == "move") && len(v) == 4:
+		case (f.Event == "click" || f.Event == "move" || f.Event == "wheelUp" || f.Event == "wheelDown") && len(v) == 4,
+			f.Event == "drag" && len(v) == 6:
 			x, ex := strconv.Atoi(v.Get("x"))
 			y, ey := strconv.Atoi(v.Get("y"))
 			if ex != nil || ey != nil {
@@ -219,6 +224,15 @@ func (h *ownerDesktop) action(w http.ResponseWriter, r *http.Request, op protoco
 				return
 			}
 			f.X, f.Y = x, y
+			if f.Event == "drag" {
+				x2, ex := strconv.Atoi(v.Get("x2"))
+				y2, ey := strconv.Atoi(v.Get("y2"))
+				if ex != nil || ey != nil {
+					desktopDenied(w)
+					return
+				}
+				f.X2, f.Y2 = x2, y2
+			}
 		default:
 			desktopDenied(w)
 			return

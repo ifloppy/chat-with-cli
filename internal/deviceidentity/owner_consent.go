@@ -14,6 +14,7 @@ const (
 	OwnerShell     = "owner-shell-v1"
 	HostShell      = "host-shell-v1"
 	CurrentDesktop = "current-desktop-v1"
+	HostDesktop    = "host-desktop-v1"
 )
 
 // OwnerChallenge contains only server-issued opaque IDs. No bearer, session
@@ -42,7 +43,7 @@ func (c OwnerChallenge) valid(pub ed25519.PublicKey, now int64) bool {
 	id, err := IDFromPublicKey(pub)
 	origin, e := url.Parse(c.Origin)
 	return err == nil && e == nil && origin.Scheme == "https" && origin.Hostname() != "" && c.Origin == "https://"+origin.Host &&
-		(c.Purpose == OwnerShell || (c.Purpose == HostShell || c.Purpose == CurrentDesktop) && c.AllowInput) &&
+		(c.Purpose == OwnerShell || (c.Purpose == HostShell || c.Purpose == HostDesktop || c.Purpose == CurrentDesktop) && c.AllowInput) &&
 		(!c.ProjectWrite || c.Purpose == OwnerShell && c.AllowInput) &&
 		c.OwnerID != "" && c.Route == "id/"+id && c.ConnectionID != "" && c.BrowserID != "" && c.GrantID != "" &&
 		c.ConfirmBy > now && c.ConfirmBy <= now+75 && c.ExpiresAt >= c.ConfirmBy && c.ExpiresAt <= now+300

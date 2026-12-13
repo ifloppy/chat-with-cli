@@ -23,6 +23,7 @@ import (
 type PrivateDesktopConfig struct{ OwnerID string }
 
 type Client struct {
+	HostDesktop      *HostDesktopConfig         // per-request approval on the signed, managed socket
 	PrivateDesktop   *PrivateDesktopConfig      // dedicated one-shot, no MCP on this connection
 	PrivateTerminal  *PrivateTerminalConfig     // explicit private project capability, never from a guest grant
 	HostTerminal     *HostTerminalConfig        // separate owner-only local opt-in on this signed OAuth connection
@@ -200,6 +201,9 @@ func (c *Client) Run(ctx context.Context) error {
 				}
 				header.Set(deviceidentity.HeaderChallenge, challenge)
 				header.Set(deviceidentity.HeaderProof, proof)
+				if c.HostDesktop != nil {
+					header.Set(protocol.HostDesktopRequestHeader, "1")
+				}
 			}
 		}
 		if err == nil {
@@ -210,7 +214,7 @@ func (c *Client) Run(ctx context.Context) error {
 			err = dialErr
 			if err == nil {
 				conn.SetReadLimit(32 << 20)
-				err = c.serve(ctx, conn, token)
+				err = c.serve(desktopLinkContext(ctx, response), conn, token)
 				diagnostics.report("websocket-ended", err, nil)
 				// A transport disconnect is not an authorization revocation. Detached
 				// tasks intentionally survive so a reconnect can resume observing and
@@ -341,6 +345,7 @@ func (c *Client) serve(parent context.Context, conn *websocket.Conn, socketToken
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	owner := c.ownerShellSocket(socketToken)
+	ctx = c.hostDesktopLink(ctx, socketToken, owner)
 	workbenchCtx := ctx
 	if len(c.Workbench) > 0 {
 		var stop context.CancelFunc
@@ -365,6 +370,10 @@ func (c *Client) serve(parent context.Context, conn *websocket.Conn, socketToken
 			continue
 		}
 		if request.Method == protocol.MethodRPCCancel {
+			if authority := currentDesktopLink(ctx); authority != nil && strings.HasPrefix(request.ID, protocol.HostDesktopCancelPrefix) {
+				authority.abort(strings.TrimPrefix(request.ID, protocol.HostDesktopCancelPrefix))
+				continue
+			}
 			if stop, ok := batches.Load(request.ID); ok {
 				stop.(context.CancelFunc)()
 			}
@@ -443,6 +452,9 @@ func (c *Client) sendCapabilities(ctx context.Context, conn *websocket.Conn, pri
 			}
 		}
 	}
+	if currentDesktopLink(ctx) != nil {
+		features = append(features, protocol.HostDesktopMethod)
+	}
 	if privateTerminal {
 		if c.HostTerminal != nil {
 			features = append(features, protocol.HostShellMethod)
@@ -475,6 +487,18 @@ func (c *Client) sendCapabilities(ctx context.Context, conn *websocket.Conn, pri
 }
 
 func (c *Client) handle(ctx context.Context, request protocol.Request) protocol.Response {
+	if request.Method == protocol.HostDesktopMethod {
+		if authority := currentDesktopLink(ctx); authority != nil {
+			return authority.dispatch(request)
+		}
+		return protocol.Response{ID: request.ID, Error: "owner desktop unavailable"}
+	}
+	if c.HostDesktop != nil {
+		if !c.HostDesktop.gate.TryRLock() {
+			return protocol.Response{ID: request.ID, Error: "desktop in use; finish local approval or end browser control first"}
+		}
+		defer c.HostDesktop.gate.RUnlock()
+	}
 	if c.PrivateDesktop != nil || request.Method == protocol.OwnerDesktopMethod {
 		return protocol.Response{ID: request.ID, Error: "private desktop requires a separate socket"}
 	}

@@ -18,12 +18,13 @@ button { min-height: 44px; padding: 0 16px; background:#174dd2; color:white; fon
 dl { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:8px 18px }
 dd { margin:0; font:14px/1.5 monospace; overflow-wrap:anywhere }
 dt { color:#385775 }
+#password { display:block; min-height:40px; margin:4px 0 16px; max-width:100%; font:inherit; border:1px solid #7896b3;border-radius:6px }
 #hint { color:#385775; text-align:center }
 canvas { display:block; max-width:100%; max-height:72vh; margin:auto; touch-action:manipulation; background:#132639 }
 [hidden] {display:none}
 @media (max-width:550px){#details{padding:14px}dl{grid-template-columns:1fr;gap:3px}dd{margin-bottom:9px}}
 </style>
-<script nonce="{{.Nonce}}" defer src="/account/private-desktop/client.js"></script>
+<script nonce="{{.Nonce}}" defer src="{{if .Host}}/account/host-desktop/client.js{{else}}/account/private-desktop/client.js{{end}}"></script>
 </head>
 <body>
 <header><h1>CWC · 当前桌面</h1>
@@ -31,16 +32,17 @@ canvas { display:block; max-width:100%; max-height:72vh; margin:auto; touch-acti
 <button id="stop" type="button" hidden>结束控制</button></header>
 <section id="details">
 <strong>你将控制设备当前的屏幕和键鼠，不是隔离应用。</strong>
-<p>请核对设备端显示的请求。私有 Relay 可以看到画面和输入，不要输入密码或展示敏感信息。</p>
+<p>请核对设备端显示的请求。{{if .Host}}此站点及其管理员{{else}}私有 Relay{{end}}可以看到画面和输入，不要在远程桌面中输入密码或展示敏感信息。</p>
 <dl>
-<dt>私有服务</dt><dd>{{.Request.Origin}}</dd>
+<dt>{{if .Host}}当前站点{{else}}私有服务{{end}}</dt><dd>{{.Request.Origin}}</dd>
 <dt>所有者</dt><dd>{{.Request.OwnerID}}</dd>
 <dt>设备</dt><dd>{{.Request.Route}}</dd>
 <dt>浏览器</dt><dd>{{.Request.BrowserID}}</dd>
 <dt>本次请求</dt><dd>{{.Request.GrantID}}</dd>
 </dl>
-<p>请在 75 秒内向设备申请并在本机确认，然后选择一个屏幕。一次最多 5 分钟。独占连接期间普通 Agent 无法在此设备上接收指令。</p>
-<button id="start" type="button" data-route="{{.Request.Route}}">申请控制当前桌面</button>
+<p>请在 75 秒内向设备申请并在本机确认，然后选择一个屏幕。一次最多 5 分钟。{{if .Host}}审批和控制期间，普通 Agent 操作暂停。仅支持单屏 Wayland，键盘作用于设备当前焦点。{{else}}独占连接期间普通 Agent 无法在此设备上接收指令。{{end}}</p>
+{{if .Host}}<label>重新验证本站 CWC 账号密码<input id="password" type="password" required autocomplete="current-password" maxlength="512"></label>{{end}}
+<button id="start" type="button" data-route="{{.Request.Route}}" data-purpose="{{.Request.Purpose}}" {{if .Host}}data-code="{{slice .Request.GrantID 0 6}}"{{end}}>申请控制当前桌面</button>
 </section>
 <p id="hint">可随时在设备上点击“立即停止控制”。</p>
 <canvas id="screen" hidden tabindex="0" aria-label="当前桌面画面"></canvas>

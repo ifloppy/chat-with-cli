@@ -751,6 +751,7 @@ func runRelay(args []string) error {
 	var privateTerminal privateTerminalFlags
 	privateTerminal.flags(fs, false)
 	hostTerminal := addHostTerminalFlags(fs, false)
+	hostDesktop := addHostDesktopFlags(fs, false)
 	var privateDesktop privateDesktopFlags
 	privateDesktop.flags(fs, false)
 	var bench relayWorkbenchOptions
@@ -928,6 +929,10 @@ func runRelay(args []string) error {
 		}
 	}
 	hostTerminal.read(fs, values, false)
+	hostDesktop.read(fs, values, false)
+	if hostDesktop.enabled && (*mode != "public" || !modeConfigured || *allowLegacyUnboundAgents || strings.TrimSpace(*publicURL) == "" || hostDesktop.origin != strings.TrimSuffix(*publicURL, "/")) {
+		return fmt.Errorf("owner desktop requires its own pinned, public HTTPS site and signed devices")
+	}
 	if hostTerminal.enabled && (strings.TrimSpace(*publicURL) == "" || *allowLegacyUnboundAgents || !modeConfigured || *mode != "public") {
 		return errors.New("owner host terminal requires explicitly configured public HTTPS OAuth without legacy Agents")
 	}
@@ -1025,6 +1030,9 @@ func runRelay(args []string) error {
 		})
 		oauth.RegisterRoutes(mux)
 		if err := oauth.RegisterPrivateDesktop(mux, broker, privateDesktopCfg); err != nil {
+			return err
+		}
+		if err := oauth.RegisterHostDesktop(mux, broker, hostDesktop.relay()); err != nil {
 			return err
 		}
 		if err := oauth.RegisterHostTerminal(mux, broker, hostTerminal.relay()); err != nil {
@@ -1319,6 +1327,7 @@ func runAgentCommand(command string, args []string) error {
 	var privateTerminal privateTerminalFlags
 	privateTerminal.flags(fs, true)
 	hostTerminal := addHostTerminalFlags(fs, true)
+	hostDesktop := addHostDesktopFlags(fs, true)
 	var privateDesktop privateDesktopFlags
 	privateDesktop.flags(fs, true)
 	workbench := addWorkbenchAgentFlags(fs)
@@ -1526,6 +1535,10 @@ func runAgentCommand(command string, args []string) error {
 		return err
 	}
 	if err := privateDesktop.device(client, *approvalMode, *profile); err != nil {
+		return err
+	}
+	hostDesktop.read(fs, values, true)
+	if err := hostDesktop.device(client, *approvalMode, *profile, values); err != nil {
 		return err
 	}
 	client.OnToolCall = audit.observe

@@ -16,8 +16,8 @@ import (
 var errUnavailable = errors.New("owner desktop unavailable")
 
 type Input struct {
-	Op, Key string
-	X, Y    int
+	Op, Key      string
+	X, Y, X2, Y2 int
 }
 
 // Device is one selected screen and its input channel. Close waits for cleanup.

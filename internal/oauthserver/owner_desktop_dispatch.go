@@ -21,7 +21,7 @@ type ownerDesktopCall struct {
 
 func (d ownerDesktopCall) validLocked(now time.Time) bool {
 	g := d.g
-	if g == nil || g.challenge.Purpose != deviceidentity.CurrentDesktop || !g.challenge.AllowInput ||
+	if g == nil || (g.challenge.Purpose != deviceidentity.CurrentDesktop && g.challenge.Purpose != deviceidentity.HostDesktop) || !g.challenge.AllowInput ||
 		g.challenge.ProjectWrite || !g.confirmed.Load() {
 		return false
 	}
@@ -37,7 +37,7 @@ func (d ownerDesktopCall) validLocked(now time.Time) bool {
 
 func (d ownerDesktopCall) allowed(r *http.Request) bool {
 	g := d.g
-	if !g.browser(r) || !g.broker.DesktopReserved(g.challenge.Route, g.challenge.ConnectionID) {
+	if !g.browser(r) || !g.broker.HasDesktopLink(g.challenge) {
 		return false
 	}
 	if d.op == protocol.DesktopConsent {
@@ -93,6 +93,10 @@ func (g *privateOwnerRequest) callDesktop(r *http.Request, l *privateOwnerLease,
 }
 
 func (g *privateOwnerRequest) endDesktop() {
+	if g.challenge.Purpose == deviceidentity.HostDesktop {
+		g.broker.EndHostDesktop(g.challenge)
+		return
+	}
 	g.broker.EndOwnerDesktop(g.challenge.Route, g.challenge.ConnectionID)
 }
 
