@@ -32,8 +32,8 @@ type privateOwnerRequest struct {
 	key                ed25519.PublicKey
 	confirmed, claimed atomic.Bool
 	hostShellStopped   atomic.Bool
-	// Host scope is pinned by the operator and requires a separate password
-	// check. No bearer, cookie or hash is sent to the Agent or browser.
+	// Reuse the valid account login; invalidate a prepared request or an
+	// active lease if the password changes. No credentials leave the Relay.
 	passwordVersion string
 }
 
@@ -139,6 +139,27 @@ func (g *privateOwnerRequest) browser(r *http.Request) bool {
 	return len(cookies) == 1 && cookies[0].Value != "" && tokenKey(cookies[0].Value) == g.session
 }
 
+// Only a navigation hint. This check grants nothing; the owner, signed
+// device, login and intent are still checked in prepare and confirm.
+func (s *Server) hostLoginRequired(w http.ResponseWriter, r *http.Request) bool {
+	cookies := r.CookiesNamed(sessionCookie)
+	if len(cookies) == 1 && cookies[0].Value != "" {
+		s.mu.Lock()
+		record, ok := s.sessions[tokenKey(cookies[0].Value)]
+		valid := ok && record.Expires > time.Now().Unix() && s.activeUserLocked(record.UserID)
+		s.mu.Unlock()
+		if valid {
+			return false
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-CWC-Login", "/account")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusForbidden)
+	_, _ = w.Write([]byte(`<!doctype html><html lang="zh-CN"><meta name="viewport" content="width=device-width, initial-scale=1"><title>登录 CWC</title><p>请先<a href="/account">登录 CWC</a>，再从「我的设备」进入。</p></html>`))
+	return true
+}
+
 // The browser must positively confirm the operation shown. The device sees
 // the challenge only afterwards. The caller must parse a bounded form first.
 func (g *privateOwnerRequest) confirmBrowser(r *http.Request) (deviceidentity.OwnerChallenge, bool) {
@@ -146,12 +167,6 @@ func (g *privateOwnerRequest) confirmBrowser(r *http.Request) (deviceidentity.Ow
 		return deviceidentity.OwnerChallenge{}, false
 	}
 	fields := 4
-	if g.challenge.Purpose == deviceidentity.HostShell || g.challenge.Purpose == deviceidentity.HostDesktop {
-		fields++
-		if len(r.PostForm["password"]) != 1 || r.PostForm.Get("password") == "" {
-			return deviceidentity.OwnerChallenge{}, false
-		}
-	}
 	if g.challenge.Purpose == deviceidentity.OwnerShell && g.challenge.ProjectWrite {
 		fields++
 		if r.PostForm.Get("project_write") != "yes" {
@@ -174,14 +189,9 @@ func (g *privateOwnerRequest) confirmBrowser(r *http.Request) (deviceidentity.Ow
 			return deviceidentity.OwnerChallenge{}, false
 		}
 	}
-	if g.challenge.Purpose == deviceidentity.HostShell || g.challenge.Purpose == deviceidentity.HostDesktop {
-		g.s.mu.Lock()
-		user := g.s.users[g.challenge.OwnerID]
-		ok := g.validLocked("", time.Now()) && time.Now().Unix() < g.challenge.ConfirmBy
-		g.s.mu.Unlock()
-		if !ok || !g.s.allowRate(r, "host-terminal-password", 5, time.Minute) || !g.s.verifyAccountPassword(user, r.PostForm.Get("password")) {
-			return deviceidentity.OwnerChallenge{}, false
-		}
+	if (g.challenge.Purpose == deviceidentity.HostShell || g.challenge.Purpose == deviceidentity.HostDesktop) &&
+		!g.s.allowRate(r, "host-owner-confirm", 5, time.Minute) {
+		return deviceidentity.OwnerChallenge{}, false
 	}
 	g.s.mu.Lock()
 	defer g.s.mu.Unlock()
