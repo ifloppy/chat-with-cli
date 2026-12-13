@@ -65,8 +65,8 @@ func TestCapabilityProfileAliasesAndSingleLetters(t *testing.T) {
 
 func TestPromptCapabilityProfileAllAndCustom(t *testing.T) {
 	var out bytes.Buffer
-	profile, flags, err := promptCapabilityProfile(bufio.NewReader(strings.NewReader("a\n")), &out, "read-only", config.Values{})
-	if err != nil || profile != "all" || len(flags) != 0 {
+	profile, flags, selected, err := promptCapabilityProfile(bufio.NewReader(strings.NewReader("a\n")), &out, "read-only", config.Values{})
+	if err != nil || profile != "all" || !selected || len(flags) != 0 {
 		t.Fatalf("all profile=%q flags=%v err=%v", profile, flags, err)
 	}
 	for _, marker := range []string{"[R] Read-only", "[W] Read-write", "[D] Desktop-computer-use", "[A] All", "[C] Custom"} {
@@ -76,7 +76,7 @@ func TestPromptCapabilityProfileAllAndCustom(t *testing.T) {
 	}
 
 	out.Reset()
-	profile, flags, err = promptCapabilityProfile(bufio.NewReader(strings.NewReader("c\ny\ny\nn\ny\ny\n")), &out, "read-only", config.Values{})
+	profile, flags, _, err = promptCapabilityProfile(bufio.NewReader(strings.NewReader("c\ny\ny\nn\ny\ny\n")), &out, "read-only", config.Values{})
 	if err != nil || profile != "custom" {
 		t.Fatalf("custom profile=%q err=%v", profile, err)
 	}

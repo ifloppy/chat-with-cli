@@ -31,8 +31,9 @@ versions, local install previews, and checksum-verified rollback.
 
 The optional [Web workbench](docs/web-workbench-design.md) lets an invited
 browser user open a temporary isolated Linux terminal or a dedicated display.
-Both features default to off on the Relay and Agent. An existing MCP share
-does not enable either one.
+The Relay defaults to off. On supported Linux Agents, explicitly choosing
+**All** now offers both features when available; individual switches take
+priority. Upgrades and existing MCP shares do not grant browser access.
 
 ## Five-minute quick start
 

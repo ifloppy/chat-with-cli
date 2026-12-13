@@ -1,12 +1,19 @@
 # Web workbench: public Relay pilot
 
-The workbench provides an isolated Linux terminal and a dedicated Linux display for a signed-in device owner or explicitly invited guest. Both features are opt-in independently on the public Relay and the enrolled workstation. Existing installations and shares enable neither. Development port preview and arbitrary port forwarding are not part of this release.
+The workbench provides an isolated Linux terminal and a dedicated Linux display for a signed-in device owner or explicitly invited guest. The public Relay and the enrolled workstation each choose their own features. Upgrading a stored profile or sharing a device does not by itself enable either feature. Development port preview and arbitrary port forwarding are not part of this release.
 
 ## Operator and device setup
 
 1. Keep the public Relay account origin on HTTPS. Enable `--workbench-terminal` and/or `--workbench-desktop` on the Relay, or the corresponding `workbench_terminal` and `workbench_desktop` booleans in its existing `[relay]` config. The Relay keeps using its existing URL and state. These choices do not enable account registration or modify existing grants.
-2. On an enrolled Ed25519/OAuth workstation, explicitly opt in with `cwc agent --workbench-terminal --approval-mode=configured` and/or add `--workbench-desktop`. Existing device/profile flags still apply. Legacy bearer-only devices are unsupported. Opt-in does not turn on ordinary MCP shell or host computer privileges.
-3. Open **Workbench** under **My account**. The device owner picks features and a duration (15–60 minutes) for their own account or an accepted device guest. The selected person accepts the separate workbench grant in the browser that will use it. The owner can revoke workbench access without revoking the underlying device invitation.
+2. On an enrolled Ed25519/OAuth workstation, start the Agent in `--approval-mode=configured` (the default for `cwc agent`). For just the isolated terminal, use `cwc agent --workbench-terminal`; for just a dedicated display, use `--workbench-desktop`. These switches do not grant ordinary MCP shell or host computer privileges. Do **not** choose All just to use the workbench: it also permits host file writes, shell and desktop control through MCP.
+3. Open **Remote workbench** under **My account**. The device owner picks features and a duration (15–60 minutes) for their own account or an accepted device guest. The selected person accepts the separate workbench grant in the browser that will use it. The owner can revoke workbench access without revoking the underlying device invitation.
+
+### Workstation preferences
+
+- On Linux amd64/arm64, entering **A (All)** in `cwc agent setup --interactive` or passing `cwc agent setup --profile all` records `workbench_profile_defaults = true` in the `[agent]` section. On the next configured start, each available feature is offered independently. For a single process use `cwc agent --profile all`. Neither selection starts a browser session.
+- Old files with just `profile = "all"` stay unchanged. Pressing Enter to keep existing settings or repairing an identity is not a new selection. Switching to a more restricted profile drops both inherited defaults. The separate shell filtering option and approval modes `ask` and `allow-all` are not workbench consent.
+- To disable a feature, use `--workbench-terminal=false` or `--workbench-desktop=false` on setup or startup. Startup flags override the saved booleans `workbench_terminal` and `workbench_desktop`; both override profile defaults. An independent explicit choice persists through profile changes. Delete the corresponding boolean to follow the profile again.
+- Missing isolation dependencies skip the affected default with a diagnostic. An explicit startup request still reports an error instead of silently ignoring it. No fallback to a host shell or physical display is permitted.
 
 The terminal needs Linux, bubblewrap, a systemd user manager with cgroup v2 resource controls, and the supported distro's standard shell runtime. It is a temporary scratch workspace with no host or project mounts and no network. The desktop needs Linux, bubblewrap, KWin, Xwayland, dbus-run-session, KWrite, KCalc, xdotool, xrandr and Python Pillow, as well as a systemd user manager. It starts a private display with a limited app and input set. It never uses the physical display, host keyboard or pointer. If the isolation backend is unavailable, the feature fails closed.
 

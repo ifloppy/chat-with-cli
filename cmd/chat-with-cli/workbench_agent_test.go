@@ -31,13 +31,13 @@ func TestWorkbenchOptInRejectsLegacyAndMixedApproval(t *testing.T) {
 			client.Identity = nil
 		}
 		fs := flag.NewFlagSet("agent", flag.ContinueOnError)
-		configure := addWorkbenchAgentFlags(fs)
+		opts := addWorkbenchAgentFlags(fs)
 		if tc.enabled {
 			if err := fs.Parse([]string{"--workbench-terminal"}); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if err := configure(client, tc.mode); (err != nil) != tc.enabled || len(client.Workbench) != 0 {
+		if err := opts.configure(fs, client, tc.mode, "", nil); (err != nil) != tc.enabled || len(client.Workbench) != 0 {
 			t.Fatalf("unexpected opt-in behavior %+v: %v", tc, err)
 		}
 	}

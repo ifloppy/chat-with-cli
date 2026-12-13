@@ -1290,7 +1290,7 @@ func runAgent(args []string) error {
 
 func runAgentCommand(command string, args []string) error {
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
-	enrollWorkbench := addWorkbenchAgentFlags(fs)
+	workbench := addWorkbenchAgentFlags(fs)
 	roots, profile, allowFileWrite, allowExec, execSandbox, allowScreen, allowAccessibility, allowComputer, computerPersist, stateDir, killSwitchPath, maxActiveTasks := addEngineFlags(fs)
 	relayURL := fs.String("relay", defaultPublicRelayURL, "relay base URL (defaults to the community public Relay)")
 	deviceDefault, _ := os.Hostname()
@@ -1477,7 +1477,7 @@ func runAgentCommand(command string, args []string) error {
 	audit := newToolAudit(os.Stderr)
 	audit.printInventory(*approvalMode, eng.Config())
 	client := &agent.Client{Engine: eng, URL: *relayURL, Device: *device, DeviceID: *deviceID, Token: *token, Identity: deviceIdentity, DebugConnect: *debug}
-	if err := enrollWorkbench(client, *approvalMode); err != nil {
+	if err := workbench.configure(fs, client, *approvalMode, *profile, values); err != nil {
 		return err
 	}
 	client.OnToolCall = audit.observe

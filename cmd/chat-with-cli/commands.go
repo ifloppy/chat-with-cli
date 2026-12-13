@@ -427,7 +427,7 @@ func rotateConfiguredAgentIdentity(configPath string) (string, string, error) {
 	if _, ok := values.Raw("agent.max_active_tasks"); ok {
 		setupArgs = append(setupArgs, "--max-active-tasks", fmt.Sprint(values.Int(32, "agent.max_active_tasks")))
 	}
-	if err := runAgentSetup(setupArgs); err != nil {
+	if err := runAgentSetupWithSelection(setupArgs, false); err != nil {
 		return "", "", err
 	}
 	cleanupNew = false
@@ -457,27 +457,35 @@ func recoverMissingConfiguredIdentity(configPath string) (oldID, newID string, r
 	return oldID, newID, err == nil, err
 }
 
-func promptCapabilityProfile(reader *bufio.Reader, writer io.Writer, currentProfile string, current config.Values) (string, []string, error) {
+func promptCapabilityProfile(reader *bufio.Reader, writer io.Writer, currentProfile string, current config.Values) (string, []string, bool, error) {
 	fmt.Fprintln(writer, "  [R] Read-only             Filesystem read only")
 	fmt.Fprintln(writer, "  [W] Read-write            Filesystem read/write + shell/exec")
 	fmt.Fprintln(writer, "  [D] Desktop-computer-use  Screenshot + accessibility + mouse/keyboard")
 	fmt.Fprintln(writer, "  [A] All                   Read-write + desktop-computer-use")
 	fmt.Fprintln(writer, "  [C] Custom                Choose capabilities individually")
+	if workbenchPlatform() {
+		fmt.Fprintln(writer, "  Choosing A also offers a private PTY and desktop when available. Browser use still requires a separate invitation.")
+		fmt.Fprintln(writer, "  Enter keeps the current settings. Per-feature workbench overrides take priority.")
+	}
 	canonical, ok := canonicalCapabilityProfile(currentProfile)
 	if !ok {
 		canonical = "read-only"
 	}
 	defaultLetter := map[string]string{"read-only": "R", "read-write": "W", "desktop-computer-use": "D", "all": "A", "custom": "C"}[canonical]
-	selected, err := uiPrompt(reader, writer, "Capability profile [R/W/D/A/C]", defaultLetter)
+	selected, err := uiPrompt(reader, writer, "Capability profile [R/W/D/A/C] ["+defaultLetter+"]", "")
 	if err != nil {
-		return "", nil, err
+		return "", nil, false, err
+	}
+	explicit := selected != ""
+	if !explicit {
+		selected = defaultLetter
 	}
 	profile, ok := canonicalCapabilityProfile(selected)
 	if !ok {
-		return "", nil, fmt.Errorf("invalid capability profile %q", selected)
+		return "", nil, false, fmt.Errorf("invalid capability profile %q", selected)
 	}
 	if profile != "custom" {
-		return profile, nil, nil
+		return profile, nil, explicit, nil
 	}
 
 	flags := make([]string, 0, 5)
@@ -499,13 +507,13 @@ func promptCapabilityProfile(reader *bufio.Reader, writer io.Writer, currentProf
 		}
 		answer, err := uiPrompt(reader, writer, choice.label, defaultValue)
 		if err != nil {
-			return "", nil, err
+			return "", nil, false, err
 		}
 		if strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes") {
 			flags = append(flags, choice.flag)
 		}
 	}
-	return profile, flags, nil
+	return profile, flags, explicit, nil
 }
 
 func selectedProfileAllowsExec(profile string, capabilityFlags []string) bool {
@@ -650,7 +658,7 @@ func interactiveAgentSetupAt(reader *bufio.Reader, writer io.Writer, configPath 
 		}
 		fmt.Fprintln(writer, "  Use 1-128 ASCII letters, digits, dot, underscore or hyphen.")
 	}
-	profile, capabilityFlags, err := promptCapabilityProfile(reader, writer, profileDefault, values)
+	profile, capabilityFlags, selected, err := promptCapabilityProfile(reader, writer, profileDefault, values)
 	if err != nil {
 		return err
 	}
@@ -744,11 +752,18 @@ func interactiveAgentSetupAt(reader *bufio.Reader, writer io.Writer, configPath 
 	if strings.EqualFold(installSystemd, "y") || strings.EqualFold(installSystemd, "yes") {
 		setupArgs = append(setupArgs, "--install-systemd")
 	}
-	return runAgentSetup(setupArgs)
+	return runAgentSetupWithSelection(setupArgs, selected)
 }
 
 func runAgentSetup(args []string) error {
+	return runAgentSetupWithSelection(args, true)
+}
+
+// Replaying saved settings for identity repair or accepting a wizard default
+// is not a new profile selection, even though both paths pass --profile.
+func runAgentSetupWithSelection(args []string, selected bool) error {
 	fs := flag.NewFlagSet("agent setup", flag.ContinueOnError)
+	workbench := addWorkbenchAgentFlags(fs)
 	configPath := fs.String("config", oauthclient.DefaultConfigPath(), "agent TOML configuration path")
 	relayURL := fs.String("relay", defaultPublicRelayURL, "relay base URL (defaults to the community public Relay)")
 	deviceDefault, _ := os.Hostname()
@@ -967,11 +982,19 @@ func runAgentSetup(args []string) error {
 		"agent.kill_switch_file":    strings.TrimSpace(*killSwitchPath),
 		"agent.credentials":         strings.TrimSpace(*credentials),
 	}
+	previous, err := config.LoadOptional(*configPath)
+	if err != nil {
+		return fmt.Errorf("load previous workbench preferences: %w", err)
+	}
+	workbench.save(fs, previous, values, selected && flagWasSet(fs, "profile"))
 	if err := writeAgentConfigFile(*configPath, values, *force); err != nil {
 		return fmt.Errorf("write agent config: %w", err)
 	}
 	base := strings.TrimRight(*relayURL, "/")
 	fmt.Printf("Agent configuration written to %s\n\n", *configPath)
+	if values[workbenchProfileKey] == true {
+		fmt.Println("All includes available isolated workbench features in configured mode. Separate invitations and per-feature overrides still apply.")
+	}
 	fmt.Printf("Device name: %s\nImmutable device ID: %s\nDevice identity: %s%s\nAccount MCP endpoint: %s/mcp\nDevice-pinned MCP endpoint: %s/mcp/id/%s\n", *device, *deviceID, *identityPath, map[bool]string{true: " (created)", false: ""}[createdIdentity], base, base, *deviceID)
 	fmt.Println("Filesystem roots exposed to MCP read tools:")
 	home, _ := os.UserHomeDir()
