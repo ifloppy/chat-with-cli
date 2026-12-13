@@ -312,6 +312,14 @@ func TestActiveTaskLimit(t *testing.T) {
 			if second.ID == "" {
 				t.Fatal("replacement task has empty ID")
 			}
+			// waitTask releases the only slot after its final atomic journal
+			// write. Wait for that handoff before TempDir removes the state.
+			select {
+			case eng.tasks.slots <- struct{}{}:
+				<-eng.tasks.slots
+			case <-time.After(5 * time.Second):
+				t.Fatal("replacement task did not finish and release its slot")
+			}
 			return
 		}
 		if !strings.Contains(err.Error(), "active task limit") {
