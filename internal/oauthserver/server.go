@@ -237,6 +237,7 @@ type Server struct {
 	base                            *url.URL
 	mu                              sync.Mutex
 	workbenchEnabled                bool
+	hostTerminal                    HostTerminalConfig
 	clients                         map[string]Client
 	access                          map[string]tokenRecord
 	refresh                         map[string]tokenRecord

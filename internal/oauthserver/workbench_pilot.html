@@ -8,12 +8,14 @@
 <h1>{{.Text "Remote workbench" "远程管理 / PTY"}}</h1>
 <a class="button outlined" href="/account/workbench?lang={{.Locale}}">{{.Text "Refresh status" "刷新状态"}}</a>
 </header>
+{{if .HostDevice}}<section class="wb-panel"><div class="wb-heading"><h2>{{.Text "Host terminal" "主机终端"}} · {{.HostDevice}}</h2><a class="button primary" href="/account/host-terminal" data-host-terminal>{{.Text "Open host terminal" "打开主机终端"}}</a></div>
+<p>{{.Text "Your real home and tools. Only you can request access, with your password and confirmation on the device. Not included in invitations." "进入本机用户的真实主目录、项目和工具环境。仅限设备所有者，需再次验证密码并在本机确认。邀请不会授予此权限。"}}</p></section>{{end}}
 <div class="wb-features">
 {{range .Options}}
 <article class="wb-feature">
 {{if eq .Name "terminal"}}
 <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>
-<div><h2>{{$.Text "Terminal (PTY)" "终端（PTY）"}}</h2><p>{{$.Text "Temporary Linux shell. No network or host files." "临时 Linux 终端，不接入网络或主机文件。"}}</p></div>
+<div><h2>{{if $.HostDevice}}{{$.Text "Isolated terminal (PTY)" "隔离终端（PTY）"}}{{else}}{{$.Text "Terminal (PTY)" "终端（PTY）"}}{{end}}</h2><p>{{$.Text "Temporary Linux shell. No network or host files." "临时 Linux 终端，不接入网络或主机文件。"}}</p></div>
 {{else}}
 <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="3"/><path d="M12 17v4m-5 0h10M6 7h6"/></svg>
 <div><h2>{{$.Text "Dedicated desktop" "独立桌面"}}</h2><p>{{$.Text "KWrite and KCalc on a private display, not your screen." "在独立画面使用 KWrite 和 KCalc，不接管本机屏幕。"}}</p></div>

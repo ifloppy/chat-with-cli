@@ -1,0 +1,74 @@
+package oauthserver
+
+import (
+	"errors"
+	"html/template"
+	"net/http"
+	"slices"
+
+	"github.com/ifloppy/chat-with-cli/internal/deviceidentity"
+	"github.com/ifloppy/chat-with-cli/internal/protocol"
+	"github.com/ifloppy/chat-with-cli/internal/relay"
+)
+
+// Deliberately independent of public workbench invitations. Only this
+// preconfigured account/device can request a session; each request needs
+// the account password and a fresh decision on the actual device.
+type HostTerminalConfig struct {
+	Enabled        bool
+	OwnerID, Route string
+}
+
+func (s *Server) RegisterHostTerminal(mux *http.ServeMux, b *relay.Broker, pin HostTerminalConfig) error {
+	if !pin.Enabled {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record := s.deviceRecords[pin.Route]
+	key, err := deviceidentity.DecodePublicKey(record.DevicePublicKey)
+	id, idErr := deviceidentity.IDFromPublicKey(key)
+	if mux == nil || b == nil || s.hostTerminal.Enabled || s.cfg.Mode != ModePublic || !s.cfg.ModeConfigured ||
+		s.cfg.AllowLegacyUnboundAgents || s.base.Scheme != "https" || s.stateLease == nil ||
+		pin.OwnerID == "" || err != nil || idErr != nil || record.ID != id || pin.Route != "id/"+id ||
+		record.OwnerID != pin.OwnerID || s.devices[pin.Route] != pin.OwnerID || s.users[pin.OwnerID].ID != pin.OwnerID {
+		return errors.New("host terminal requires a pinned public HTTPS Relay with single-writer OAuth and an exact enrolled owner/device key")
+	}
+	h := &ownerTerminal{s: s, b: b, resource: privateOwnerResource{Enabled: true, OwnerID: pin.OwnerID, Route: pin.Route, Purpose: deviceidentity.HostShell, AllowInput: true}}
+	s.hostTerminal = pin
+	return h.register(mux, "/account/host-terminal")
+}
+
+func (pin HostTerminalConfig) visible(userID string, d accountDeviceView) bool {
+	return pin.Enabled && pin.OwnerID == userID && pin.Route == d.Route && d.ProofBound && d.Online && !d.Disabled &&
+		slices.Contains(d.Capabilities.Features, protocol.HostShellMethod)
+}
+
+var hostConfirmation = template.Must(template.New("host-confirmation").Parse(`<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>主机终端 · CWC</title><link rel="stylesheet" href="/account/host-terminal/app.css"></head>
+<body><main><a href="/account">← 我的设备</a><h2>主机终端 · Host terminal</h2>
+<p>账号 <code>{{.Owner}}</code><br>设备 <code>{{.Route}}</code></p>
+<p>这是本机用户自己的交互 Shell，起始于本人主目录。不是 /work 隔离终端。可读写该用户的文件、运行程序、访问网络，修改会保留。</p>
+<p>仅在信任此站点及其管理员时继续。Relay 可见输入和输出；请勿在终端输入密码或密钥。每次最多 5 分钟，可在本机随时停止。</p>
+<form id="request" data-csrf="{{.CSRF}}">
+<input type="hidden" name="purpose" value="host-shell-v1"><input type="hidden" name="route" value="{{.Route}}">
+<input type="hidden" name="input" value="yes"><input type="hidden" name="confirm" value="yes">
+<label>重新验证 CWC 账号密码 <input type="password" name="password" autocomplete="current-password" maxlength="512" required></label>
+<button>申请主机终端</button></form>
+<p id="status" role="status">申请后请在本机核对设备并输入确认码。75 秒内有效。</p></main>
+<script nonce="{{.Nonce}}">
+const request=document.getElementById("request"),statusLine=document.getElementById("status");
+request.onsubmit=async event=>{
+ event.preventDefault();
+ const body=new URLSearchParams(new FormData(request));
+ request.elements.password.value="";
+ request.querySelector("button").disabled=true;
+ statusLine.textContent="在本机 CWC 窗口输入本次确认码：{{.Code}}";
+ try {
+  const result=await fetch("/account/host-terminal/approve",{method:"POST",credentials:"same-origin",redirect:"error",cache:"no-store",headers:{"X-CWC-Owner-CSRF":request.dataset.csrf},body,signal:AbortSignal.timeout(80000)});
+  if(result.status!==204) throw Error();
+  location.replace("/account/host-terminal/session");
+ } catch { statusLine.textContent="验证失败、已拒绝或已超时。请刷新后重试。"; }
+};
+</script></body></html>`))

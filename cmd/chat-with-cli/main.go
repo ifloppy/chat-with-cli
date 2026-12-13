@@ -750,6 +750,7 @@ func runRelay(args []string) error {
 	fs := flag.NewFlagSet("relay", flag.ContinueOnError)
 	var privateTerminal privateTerminalFlags
 	privateTerminal.flags(fs, false)
+	hostTerminal := addHostTerminalFlags(fs, false)
 	var privateDesktop privateDesktopFlags
 	privateDesktop.flags(fs, false)
 	var bench relayWorkbenchOptions
@@ -926,6 +927,10 @@ func runRelay(args []string) error {
 			return fmt.Errorf("read owner password file: %w", err)
 		}
 	}
+	hostTerminal.read(fs, values, false)
+	if hostTerminal.enabled && (strings.TrimSpace(*publicURL) == "" || *allowLegacyUnboundAgents || !modeConfigured || *mode != "public") {
+		return errors.New("owner host terminal requires explicitly configured public HTTPS OAuth without legacy Agents")
+	}
 	if err := bench.validate(strings.ToLower(strings.TrimSpace(*mode)), strings.TrimSpace(*publicURL)); err != nil {
 		return err
 	}
@@ -1020,6 +1025,9 @@ func runRelay(args []string) error {
 		})
 		oauth.RegisterRoutes(mux)
 		if err := oauth.RegisterPrivateDesktop(mux, broker, privateDesktopCfg); err != nil {
+			return err
+		}
+		if err := oauth.RegisterHostTerminal(mux, broker, hostTerminal.relay()); err != nil {
 			return err
 		}
 		if err := oauth.RegisterPrivateTerminal(mux, broker, privateTerminalCfg); err != nil {
@@ -1310,6 +1318,7 @@ func runAgentCommand(command string, args []string) error {
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	var privateTerminal privateTerminalFlags
 	privateTerminal.flags(fs, true)
+	hostTerminal := addHostTerminalFlags(fs, true)
 	var privateDesktop privateDesktopFlags
 	privateDesktop.flags(fs, true)
 	workbench := addWorkbenchAgentFlags(fs)
@@ -1499,6 +1508,17 @@ func runAgentCommand(command string, args []string) error {
 	audit := newToolAudit(os.Stderr)
 	audit.printInventory(*approvalMode, eng.Config())
 	client := &agent.Client{Engine: eng, URL: *relayURL, Device: *device, DeviceID: *deviceID, Token: *token, Identity: deviceIdentity, DebugConnect: *debug}
+	hostTerminal.read(fs, values, true)
+	if hostTerminal.enabled {
+		if privateTerminal.enabled || privateDesktop.enabled {
+			return errors.New("host terminal cannot be combined with a private device route")
+		}
+		if err := hostTerminal.device(client, *approvalMode, *profile, values, len(*extraProtectedPaths)); err != nil {
+			// A missing display/session or downgraded policy must not prevent
+			// the ordinary signed Agent from reconnecting.
+			log.Print("Host terminal disabled: check enrolled owner, Full profile, execution policy, and local Wayland confirmation")
+		}
+	}
 	if err := privateTerminal.device(client, *approvalMode, *profile); err != nil {
 		return err
 	}

@@ -25,6 +25,7 @@ type accountDeviceView struct {
 	Capabilities protocol.AgentCapabilities
 	MCPURL       string
 	ProofBound   bool
+	HostTerminal bool
 }
 
 type accountSessionView struct {
@@ -89,6 +90,7 @@ var accountTemplate = template.Must(template.New("account").Funcs(template.FuncM
       <span class="device-toggle" data-i18n="Manage device">Manage device</span>
     </summary>
     <div class="device-action-list">
+      {{if .HostTerminal}}<a href="/account/host-terminal" class="button primary" data-host-terminal>主机终端 · Host terminal</a>{{end}}
       <div class="device-editor">
         <div class="device-profile">
           <div class="device-edit-title"><h3 data-i18n="Device settings">Device settings</h3><form class="device-input-row" method="post" action="/account/action"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="action" value="rename-device"><input type="hidden" name="target" value="{{.Route}}"><input aria-label="New display name" name="value" data-i18n-placeholder="new name" placeholder="new name" required><button class="outlined" type="submit" data-i18n="Rename">Rename</button></form></div>
@@ -207,6 +209,7 @@ func (s *Server) accountData(r *http.Request, current User) accountPageData {
 		data.UsageQuotaBytes, data.UsageUsedBytes, data.UsageRemainingBytes = usage.QuotaBytes, usage.UsedBytes, usageRemaining(usage)
 	}
 	provider := s.statusProvider
+	hostPin := s.hostTerminal
 	for route, owner := range s.devices {
 		if owner != current.ID {
 			continue
@@ -251,6 +254,7 @@ func (s *Server) accountData(r *http.Request, current User) accountPageData {
 				data.Devices[i].Online = status.Online
 				data.Devices[i].LastSeen = status.LastSeen
 				data.Devices[i].Capabilities = status.Capabilities
+				data.Devices[i].HostTerminal = data.PublicInstance && hostPin.visible(current.ID, data.Devices[i])
 			}
 		}
 	}

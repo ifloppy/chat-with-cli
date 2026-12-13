@@ -12,7 +12,9 @@ url = os.environ["CWC_TEST_PRIVATE_URL"]
 target = urlsplit(url)
 assert target.scheme == "https" and target.hostname == "127.0.0.1" and target.port
 assert not target.path and not target.username
-prefix = url + "/account/private-terminal"
+host = os.environ.get("CWC_TEST_HOST_MODE") == "1"
+prefix = url + ("/account/host-terminal" if host else "/account/private-terminal")
+account = url + ("/account" if host else "/admin")
 password = os.environ.pop("CWC_TEST_PRIVATE_PASSWORD")
 guest_cookie = os.environ.pop("CWC_TEST_GUEST")
 
@@ -36,12 +38,12 @@ with sync_playwright() as pw:
             return ctx
 
         def admin_csrf(ctx):
-            response = ctx.request.get(url + "/admin")
+            response = ctx.request.get(account)
             assert response.ok
             return re.search(r'name="csrf_token" value="([^"]+)"', response.text()).group(1)
 
         def login(ctx):
-            response = ctx.request.post(url + "/admin/login", form={
+            response = ctx.request.post(account + "/login", form={
                 "csrf_token": admin_csrf(ctx), "username": "owner", "password": password,
             }, headers={"Origin": url}, max_redirects=0)
             assert response.status == 303, response.status
@@ -64,7 +66,16 @@ with sync_playwright() as pw:
         page.add_init_script("""window.violations = [];
             document.addEventListener('securitypolicyviolation', event =>
               window.violations.push(event.effectiveDirective));""")
-        assert page.goto(prefix).ok
+        if host:
+            assert b"data-host-terminal" not in guest.request.get(account).body()
+            assert b"data-host-terminal" not in guest.request.get(account + "/workbench").body()
+            assert b"data-host-terminal" in owner.request.get(account).body()
+            assert page.goto(account + "/workbench?lang=zh-CN").ok
+            expect(page.get_by_text("隔离终端（PTY）", exact=True)).to_have_count(1)
+            page.get_by_role("link", name="打开主机终端").click()
+            expect(page).to_have_url(prefix)
+        else:
+            assert page.goto(prefix).ok
         form = page.locator("form").evaluate("el => Object.fromEntries(new FormData(el))")
         csrf = page.locator("form").get_attribute("data-csrf")
 
@@ -84,18 +95,29 @@ with sync_playwright() as pw:
         denied(owner, command="not-supported")
         denied(owner, cwd="not-supported")
         denied(owner, task_id="not-supported")
-        request = page.get_by_role("button", name="Request project terminal")
+        if host:
+            denied(owner, password="not-the-correct-password")
+            page.locator("input[name=password]").fill(password)
+        request = page.get_by_role("button", name="申请主机终端" if host else "Request project terminal")
         request.click()
         device("deny", "confirmed")
-        expect(page.locator("#status")).to_contain_text("declined")
+        expect(page.locator("#status")).to_contain_text("已拒绝" if host else "declined")
         assert page.goto(prefix).ok
+        if host:
+            page.locator("input[name=password]").fill(password)
         request.click()
-        device("allow", "confirmed")
+        if host:
+            code = page.locator("#status").inner_text().split("：")[-1]
+            assert len(code) == 6
+            device("allow:" + code, "confirmed")
+        else:
+            device("allow", "confirmed")
         expect(page.locator("#state")).to_have_text("Connected")
-        expect(page.get_by_role("heading")).to_have_text("Private device terminal")
-        expect(page.locator(".bar")).to_contain_text("Project · read/write")
+        expect(page.get_by_role("heading")).to_have_text("主机终端" if host else "Private device terminal")
+        expect(page.locator(".bar")).to_contain_text("真实用户会话" if host else "Project · read/write")
         terminal = page.locator(".xterm-rows")
-        expect(terminal).to_contain_text("cwc-device$")
+        prompt = "fixture-home$" if host else "cwc-device$"
+        expect(terminal).to_contain_text(prompt)
         line = page.get_by_role("textbox", name="Terminal input")
         expect(line).to_be_focused()
         session = page.locator("#session").get_attribute("data-id")
@@ -116,6 +138,17 @@ with sync_playwright() as pw:
 
         send("pwd")
         expect(terminal).to_contain_text("/tmp/cwc-private-browser-")
+        if host:
+            expect(terminal).to_contain_text(os.environ["CWC_TEST_HOST_HOME"])
+            send('test "$PWD" = "$HOME" && test ! -e /work && echo real"-"home')
+            expect(terminal).to_contain_text("real-home")
+            send('echo uid:$(id -u)')
+            expect(terminal).to_contain_text("uid:" + os.environ["CWC_TEST_HOST_UID"])
+            send("awk '/^NoNewPrivs:/ {print \"nnp:\",$2}' /proc/self/status")
+            expect(terminal).to_contain_text("nnp: 1")
+            send("fixture-check")
+            expect(terminal).to_contain_text("local-tool-ok")
+            send("cd real-project")
         keys.type("cat fixture-so")
         keys.press("Tab")
         expect(terminal).to_contain_text("cat fixture-source.txt")
@@ -137,7 +170,7 @@ with sync_playwright() as pw:
         keys.press("Escape")
         keys.type(":wq")
         keys.press("Enter")
-        expect(terminal).to_contain_text("cwc-device$")
+        expect(terminal).to_contain_text(prompt)
         expect(terminal).not_to_contain_text("browser-edit")
         send("cat result.txt")
         expect(terminal).to_contain_text("browser-edit")
@@ -153,13 +186,18 @@ with sync_playwright() as pw:
         if end == "disconnect":
             owner.set_offline(True)
         elif end == "logout":
-            response = owner.request.post(url + "/admin/logout", form={"csrf_token": admin_csrf(owner)},
+            response = owner.request.post(account + "/logout", form={"csrf_token": admin_csrf(owner)},
                                           headers={"Origin": url}, max_redirects=0)
             assert response.status == 303
-        device(end, "revoked")
+        if end == "browserstop":
+            device(end, "stop-now")
+            page.get_by_role("button", name="Stop terminal").click()
+            assert sys.stdin.readline().strip() == "revoked"
+        else:
+            device(end, "revoked")
         if end == "disconnect":
             owner.set_offline(False)
-        expect(page.locator("#state")).to_contain_text("Session ended")
+        expect(page.locator("#state")).to_contain_text("Stopped" if end == "browserstop" else "Session ended")
         expect(line).to_have_count(0)
         expect(page.locator("#screen")).to_be_empty()
         denied(owner, "read", session=session)

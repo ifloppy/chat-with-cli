@@ -23,7 +23,7 @@ type ownerShellDispatch struct {
 
 func (d ownerShellDispatch) validLocked(now time.Time) bool {
 	g := d.request
-	if g == nil || g.challenge.Purpose != deviceidentity.OwnerShell || !g.challenge.AllowInput || !g.confirmed.Load() {
+	if g == nil || (g.challenge.Purpose != deviceidentity.OwnerShell && g.challenge.Purpose != deviceidentity.HostShell) || !g.challenge.AllowInput || !g.confirmed.Load() {
 		return false
 	}
 	if d.op == protocol.ShellConsent {

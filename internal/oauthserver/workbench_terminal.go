@@ -64,7 +64,7 @@ func terminalHeaders(w http.ResponseWriter) string {
 
 type terminalPage struct {
 	Nonce, CSRF, Route, Grant, Session string
-	Private, ProjectWrite              bool
+	Private, ProjectWrite, Host        bool
 }
 
 func (p *workbenchPilot) terminalAction(w http.ResponseWriter, r *http.Request, op string) {
@@ -139,15 +139,15 @@ func (p *workbenchPilot) terminalAction(w http.ResponseWriter, r *http.Request, 
 
 var terminalTemplate = template.Must(template.New("terminal").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{if .Private}}Private device terminal{{else}}Isolated terminal{{end}} · CWC</title>
-{{$base := "/account/workbench/terminal/"}}{{if .Private}}{{$base = "/account/private-terminal/"}}{{end}}
+<title>{{if .Host}}主机终端 · Host terminal{{else if .Private}}Private device terminal{{else}}Isolated terminal{{end}} · CWC</title>
+{{$base := "/account/workbench/terminal/"}}{{if .Host}}{{$base = "/account/host-terminal/"}}{{else if .Private}}{{$base = "/account/private-terminal/"}}{{end}}
 <link rel="stylesheet" href="{{$base}}vt.css">
 <link rel="stylesheet" href="{{$base}}app.css">
 <script nonce="{{.Nonce}}" defer src="{{$base}}vt.js"></script>
 <script nonce="{{.Nonce}}" defer src="{{$base}}app.js"></script></head>
-<body><main><header>{{if .Private}}<a href="/admin">← Admin</a>{{else}}<a href="/account/workbench">← Workbench</a>{{end}}<span id="state" role="status">Connecting…</span></header>
-<section id="session" {{if .Private}}data-mode="owner"{{end}} data-csrf="{{.CSRF}}" data-route="{{.Route}}" data-grant="{{.Grant}}" data-id="{{.Session}}">
-<div class="bar">{{if .Private}}<h1>Private device terminal</h1><span>Project · {{if .ProjectWrite}}read/write{{else}}read-only{{end}}</span>{{else}}<h1>Isolated terminal</h1><span>/work · scratch</span>{{end}}<output id="size">80 × 24</output></div>
+<body><main><header>{{if .Host}}<a href="/account">← 我的设备</a>{{else if .Private}}<a href="/admin">← Admin</a>{{else}}<a href="/account/workbench">← Workbench</a>{{end}}<span id="state" role="status">Connecting…</span></header>
+<section id="session" {{if .Host}}data-mode="host"{{else if .Private}}data-mode="owner"{{end}} data-csrf="{{.CSRF}}" data-route="{{.Route}}" data-grant="{{.Grant}}" data-id="{{.Session}}">
+<div class="bar">{{if .Host}}<h1>主机终端</h1><span>Host · 真实用户会话</span>{{else if .Private}}<h1>Private device terminal</h1><span>Project · {{if .ProjectWrite}}read/write{{else}}read-only{{end}}</span>{{else}}<h1>Isolated terminal</h1><span>/work · scratch</span>{{end}}<output id="size">80 × 24</output></div>
 <div class="viewport"><div id="screen" aria-label="Interactive terminal"></div></div>
 <footer><div class="keys" role="group" aria-label="Terminal keys">
 <button id="escape" disabled>Esc</button><button id="tab" disabled>Tab</button>
@@ -155,6 +155,6 @@ var terminalTemplate = template.Must(template.New("terminal").Parse(`<!doctype h
 <button id="down" aria-label="Down" disabled>↓</button><button id="right" aria-label="Right" disabled>→</button>
 <button id="interrupt" disabled>Ctrl+C</button></div><button id="stop" disabled>Stop terminal</button></footer>
 </section>
-{{if .Private}}<p>Device project · up to 5 minutes. {{if .ProjectWrite}}Edits persist after you disconnect. {{end}}The Relay can see your session. Do not enter secrets.</p>{{else}}<p>No network or host files. Closing the page discards this workspace. The Relay can see your session. Do not enter secrets.</p>{{end}}
+{{if .Host}}<p>真实主机权限，修改会保留。最多 5 分钟。Relay 可以看到输入和输出，请勿输入密钥。</p>{{else if .Private}}<p>Device project · up to 5 minutes. {{if .ProjectWrite}}Edits persist after you disconnect. {{end}}The Relay can see your session. Do not enter secrets.</p>{{else}}<p>No network or host files. Closing the page discards this workspace. The Relay can see your session. Do not enter secrets.</p>{{end}}
 <noscript>Terminal input requires JavaScript. The session will close automatically.</noscript>
 </main></body></html>`))

@@ -17,10 +17,21 @@ import (
 // of the real CLI. The device opens /proc/self/exe for exec-sandbox, so
 // using a plain 'go test' executable for that role would not test the CLI.
 func TestPrivatePTYBrowser(t *testing.T) {
-	if os.Getenv("CWC_PRIVATE_PTY_TEST") != "1" || os.Getenv("CWC_WORKBENCH_BROWSER_TEST") != "1" {
+	runPTYBrowser(t, false)
+}
+
+func TestHostPTYBrowser(t *testing.T) {
+	runPTYBrowser(t, true)
+}
+
+func runPTYBrowser(t *testing.T, host bool) {
+	if host && os.Getenv("CWC_HOST_PTY_TEST") != "1" {
+		t.Skip("requires explicit opt-in to isolated Linux host shell fixture")
+	}
+	if !host && os.Getenv("CWC_PRIVATE_PTY_TEST") != "1" || os.Getenv("CWC_WORKBENCH_BROWSER_TEST") != "1" {
 		t.Skip("requires explicit opt-in, systemd user scopes, bubblewrap, Landlock, Chromium, Vim and Playwright")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Second)
 	defer cancel()
 	tmp := t.TempDir()
 	dir, err := os.Getwd()
@@ -28,6 +39,7 @@ func TestPrivatePTYBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	overlay, err := json.Marshal(map[string]map[string]string{"Replace": {
+		filepath.Join(dir, "..", "engine", "host_pty_device.go"):      filepath.Join(dir, "testdata", "host_pty_device.go"),
 		filepath.Join(dir, "..", "engine", "private_pty_observer.go"): filepath.Join(dir, "testdata", "private_pty_observer.go"),
 		filepath.Join(dir, "private_pty_loopback.go"):                 filepath.Join(dir, "testdata", "private_pty_loopback.go"),
 	}})
@@ -47,12 +59,24 @@ func TestPrivatePTYBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, end := range []string{"revoke", "disconnect", "logout"} {
+	ends := []string{"revoke", "disconnect", "logout"}
+	if host {
+		ends = append(ends, "localstop", "kill", "browserstop")
+	}
+	if sel := os.Getenv("CWC_HOST_PTY_CASE"); host && sel != "" {
+		ends = []string{sel}
+	}
+	for _, end := range ends {
 		t.Run(end, func(t *testing.T) {
 			cmd := exec.CommandContext(ctx, cli, "test-private-pty-loopback")
 			cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "HOME=" + tmp, "PYTHONPATH=" + strings.TrimSpace(string(site)), "PYTHONDONTWRITEBYTECODE=1", "CWC_TEST_PRIVATE_END=" + end}
+			want := "private project PTY passed"
+			if host {
+				cmd.Env = append(cmd.Env, "CWC_TEST_HOST_MODE=1")
+				want = "owner host PTY passed"
+			}
 			out, err := cmd.CombinedOutput()
-			if err != nil || !strings.Contains(string(out), "private project PTY passed") {
+			if err != nil || !strings.Contains(string(out), want) {
 				t.Fatalf("browser fixture: %v\n%s", err, out)
 			}
 			t.Log(strings.TrimSpace(string(out)))

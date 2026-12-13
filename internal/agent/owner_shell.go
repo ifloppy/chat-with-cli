@@ -26,9 +26,19 @@ type PrivateTerminalConfig struct {
 	Confirm           func(context.Context, deviceidentity.OwnerChallenge) bool
 }
 
+// HostTerminalConfig cannot be received over the wire. The local Linux
+// provider owns the account selection, consent window and process lifetime.
+type HostTerminalConfig struct {
+	OwnerID  string
+	Provider engine.HostTerminal
+}
+
 type ownerSocketKey struct{}
 type ownerSocket struct {
 	config   PrivateTerminalConfig
+	purpose  string
+	host     engine.HostTerminal
+	approval engine.HostApproval
 	origin   string
 	sign     func(deviceidentity.OwnerChallenge) (deviceidentity.OwnerProof, error)
 	mu       sync.Mutex
@@ -48,12 +58,23 @@ type ownerStream struct {
 }
 
 func (c *Client) ownerShellSocket(token string) *ownerSocket {
-	if c.PrivateTerminal == nil || c.Engine == nil || c.Identity == nil || c.Identity.ID() != c.DeviceID ||
+	if (c.PrivateTerminal == nil) == (c.HostTerminal == nil) || c.Engine == nil || c.Identity == nil || c.Identity.ID() != c.DeviceID ||
 		c.TokenProvider == nil || c.Token != "" || token == "" || c.AuthorizeRequest != nil || runtime.GOOS != "linux" {
 		return nil
 	}
-	cfg := *c.PrivateTerminal
 	u, err := url.Parse(c.URL)
+	if c.HostTerminal != nil {
+		h := c.HostTerminal
+		if err != nil || u.Scheme != "https" || u.Host == "" || strings.TrimSuffix(c.URL, "/") != "https://"+u.Host ||
+			c.PrivateDesktop != nil || h.OwnerID == "" || h.Provider == nil || !h.Provider.EnabledFor(c.Engine) {
+			return nil
+		}
+		origin := "https://" + u.Host
+		return &ownerSocket{config: PrivateTerminalConfig{OwnerID: h.OwnerID}, origin: origin, purpose: deviceidentity.HostShell, host: h.Provider, sign: func(ch deviceidentity.OwnerChallenge) (deviceidentity.OwnerProof, error) {
+			return c.Identity.ApproveOwnerChallenge(ch, deviceidentity.OwnerDecision{Approved: true, Shown: ch, Origin: origin, Purpose: deviceidentity.HostShell, AllowInput: true}, token)
+		}}
+	}
+	cfg := *c.PrivateTerminal
 	profile := c.Engine.Config()
 	path, pathErr := c.Engine.ResolvePath(cfg.Root)
 	if err != nil || u.Scheme != "https" || u.Host == "" || strings.TrimSuffix(c.URL, "/") != "https://"+u.Host ||
@@ -63,7 +84,7 @@ func (c *Client) ownerShellSocket(token string) *ownerSocket {
 		return nil
 	}
 	origin := "https://" + u.Host
-	return &ownerSocket{config: cfg, origin: origin, sign: func(ch deviceidentity.OwnerChallenge) (deviceidentity.OwnerProof, error) {
+	return &ownerSocket{config: cfg, origin: origin, purpose: deviceidentity.OwnerShell, sign: func(ch deviceidentity.OwnerChallenge) (deviceidentity.OwnerProof, error) {
 		return c.Identity.ApproveOwnerChallenge(ch, deviceidentity.OwnerDecision{Approved: true, Shown: ch,
 			Origin: origin, Purpose: deviceidentity.OwnerShell, AllowInput: true}, token)
 	}}
@@ -84,7 +105,7 @@ func (c *Client) handleOwnerShell(ctx context.Context, req protocol.Request) pro
 		return denied
 	}
 	ch := frame.Scope
-	if ch.Route != "id/"+c.DeviceID || ch.Origin != socket.origin || ch.OwnerID != socket.config.OwnerID ||
+	if ch.Purpose != socket.purpose || req.Method != socket.purpose || ch.Route != "id/"+c.DeviceID || ch.Origin != socket.origin || ch.OwnerID != socket.config.OwnerID ||
 		ch.ProjectWrite != socket.config.AllowProjectWrite {
 		return denied
 	}
@@ -134,14 +155,28 @@ func (s *ownerSocket) consent(parent context.Context, e *engine.Engine, ch devic
 	defer stop()
 	ctx, cancel := context.WithDeadline(kill, time.Unix(ch.ConfirmBy, 0))
 	defer cancel()
-	if ctx.Err() != nil || !s.config.Confirm(ctx, ch) || ctx.Err() != nil {
+	var approval engine.HostApproval
+	if s.host != nil {
+		var err error
+		approval, err = s.host.Request(parent, ch)
+		if err != nil || approval == nil || ctx.Err() != nil || !approval.Active() {
+			if approval != nil {
+				approval.Close()
+			}
+			return deviceidentity.OwnerProof{}, false
+		}
+	} else if ctx.Err() != nil || !s.config.Confirm(ctx, ch) || ctx.Err() != nil {
 		return deviceidentity.OwnerProof{}, false
 	}
 	proof, err := s.sign(ch)
-	if err != nil {
+	if err != nil || ctx.Err() != nil {
+		if approval != nil {
+			approval.Close()
+		}
 		return deviceidentity.OwnerProof{}, false
 	}
 	s.mu.Lock()
+	s.approval = approval
 	s.pending = ch
 	s.mu.Unlock()
 	return proof, true
@@ -153,16 +188,34 @@ func (s *ownerSocket) open(parent context.Context, e *engine.Engine, ch deviceid
 		s.mu.Unlock()
 		return false
 	}
+	approval := s.approval
+	s.approval = nil
 	s.pending = deviceidentity.OwnerChallenge{}
 	s.deciding = true
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); s.deciding = false; s.mu.Unlock() }()
 	ctx, cancel := context.WithDeadline(parent, time.Unix(ch.ExpiresAt, 0))
 	a := &ownerStream{scope: ch, output: make(chan []byte, 2), started: time.Now(), cancel: cancel}
-	p, err := e.OpenPrivatePTY(ctx, engine.PrivatePTYSource{Enabled: true, Root: s.config.Root,
-		AllowWrite: ch.ProjectWrite, OwnerActive: func() bool { return ctx.Err() == nil && a.live() }})
-	if err != nil || ctx.Err() != nil || !a.live() {
+	var p engine.PrivatePTY
+	var err error
+	active := func() bool { return ctx.Err() == nil && a.live() }
+	if s.host != nil {
+		if approval == nil || !approval.Active() {
+			cancel()
+			if approval != nil {
+				approval.Close()
+			}
+			return false
+		}
+		p, err = approval.Open(ctx, active)
+	} else {
+		p, err = e.OpenPrivatePTY(ctx, engine.PrivatePTYSource{Enabled: true, Root: s.config.Root, AllowWrite: ch.ProjectWrite, OwnerActive: active})
+	}
+	if err != nil || p == nil || ctx.Err() != nil || !a.live() {
 		cancel()
+		if approval != nil {
+			approval.Close()
+		}
 		if p != nil {
 			_ = p.Close()
 		}
@@ -175,6 +228,9 @@ func (s *ownerSocket) open(parent context.Context, e *engine.Engine, ch deviceid
 	go func() {
 		<-p.Done()
 		cancel()
+		if approval != nil {
+			approval.Close()
+		}
 		s.mu.Lock()
 		if s.active == a {
 			s.active = nil

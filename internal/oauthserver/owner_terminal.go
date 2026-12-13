@@ -36,11 +36,11 @@ type ownerTerminal struct {
 }
 
 type ownerBrowser struct {
-	id                       string
-	lease                    *privateOwnerLease
-	viewed, reading, writing atomic.Bool
-	started                  time.Time
-	last                     atomic.Int64
+	id                                 string
+	lease                              *privateOwnerLease
+	viewed, reading, writing, stopping atomic.Bool
+	started                            time.Time
+	last                               atomic.Int64
 }
 
 func (s *Server) RegisterPrivateTerminal(mux *http.ServeMux, b *relay.Broker, c PrivateTerminalConfig) error {
@@ -57,14 +57,18 @@ func (s *Server) RegisterPrivateTerminal(mux *http.ServeMux, b *relay.Broker, c 
 	}
 	h := &ownerTerminal{s: s, b: b, resource: privateOwnerResource{Enabled: true, OwnerID: c.OwnerID, Route: c.Route,
 		Purpose: deviceidentity.OwnerShell, AllowInput: true, ProjectWrite: c.ProjectWrite}}
-	mux.HandleFunc("GET "+ownerTerminalPath, h.prepare)
-	mux.HandleFunc("POST "+ownerTerminalPath+"/approve", h.approve)
-	mux.HandleFunc("GET "+ownerTerminalPath+"/session", h.view)
+	return h.register(mux, ownerTerminalPath)
+}
+
+func (h *ownerTerminal) register(mux *http.ServeMux, pathPrefix string) error {
+	mux.HandleFunc("GET "+pathPrefix, h.prepare)
+	mux.HandleFunc("POST "+pathPrefix+"/approve", h.approve)
+	mux.HandleFunc("GET "+pathPrefix+"/session", h.view)
 	for path, op := range map[string]protocol.OwnerShellOp{"read": protocol.ShellRead, "write": protocol.ShellWrite, "resize": protocol.ShellResize, "stop": protocol.ShellStop} {
-		mux.HandleFunc("POST "+ownerTerminalPath+"/"+path, func(w http.ResponseWriter, r *http.Request) { h.action(w, r, op) })
+		mux.HandleFunc("POST "+pathPrefix+"/"+path, func(w http.ResponseWriter, r *http.Request) { h.action(w, r, op) })
 	}
 	for name, data := range map[string][]byte{"vt.js": terminalEmulator, "app.js": terminalClient, "vt.css": terminalEmulatorStyle, "app.css": terminalStyle} {
-		mux.HandleFunc("GET "+ownerTerminalPath+"/"+name, func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc("GET "+pathPrefix+"/"+name, func(w http.ResponseWriter, r *http.Request) {
 			if name == "vt.js" || name == "app.js" {
 				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			} else {
@@ -78,13 +82,13 @@ func (s *Server) RegisterPrivateTerminal(mux *http.ServeMux, b *relay.Broker, c 
 }
 
 func ownerDenied(w http.ResponseWriter) {
-	http.Error(w, "Private device terminal unavailable. Check your recent owner login and the device confirmation.", http.StatusForbidden)
+	http.Error(w, "Owner terminal unavailable. Check your account, device and local confirmation.", http.StatusForbidden)
 }
 
 func (h *ownerTerminal) prepare(w http.ResponseWriter, r *http.Request) {
 	nonce := terminalHeaders(w)
 	w.Header().Set("Referrer-Policy", "same-origin")
-	if !h.s.allowRate(r, "owner-intent", 15, time.Minute) || !h.b.DeviceSupportsFeature(h.resource.Route, protocol.OwnerShellMethod) {
+	if !h.s.allowRate(r, "owner-intent", 15, time.Minute) || !h.b.DeviceSupportsFeature(h.resource.Route, h.resource.Purpose) {
 		ownerDenied(w)
 		return
 	}
@@ -102,6 +106,10 @@ func (h *ownerTerminal) prepare(w http.ResponseWriter, r *http.Request) {
 	h.pending = g
 	h.mu.Unlock()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if h.resource.Purpose == deviceidentity.HostShell {
+		_ = hostConfirmation.Execute(w, struct{ Nonce, CSRF, Route, Owner, Code string }{nonce, g.csrf, h.resource.Route, h.resource.OwnerID, g.challenge.BrowserID[:6]})
+		return
+	}
 	_ = ownerConfirmation.Execute(w, struct {
 		Nonce, CSRF, Route, Owner string
 		Write                     bool
@@ -193,13 +201,13 @@ func (h *ownerTerminal) view(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = terminalTemplate.Execute(w, terminalPage{Nonce: nonce, CSRF: a.lease.request.csrf, Session: a.id, Private: true, ProjectWrite: h.resource.ProjectWrite})
+	_ = terminalTemplate.Execute(w, terminalPage{Nonce: nonce, CSRF: a.lease.request.csrf, Session: a.id, Private: true, Host: h.resource.Purpose == deviceidentity.HostShell, ProjectWrite: h.resource.ProjectWrite})
 }
 
 func (h *ownerTerminal) action(w http.ResponseWriter, r *http.Request, op protocol.OwnerShellOp) {
 	w.Header().Set("Cache-Control", "no-store")
 	a := h.active()
-	if a == nil || !a.viewed.Load() || !a.lease.request.browser(r) || !a.lease.live() {
+	if a == nil || a.stopping.Load() || !a.viewed.Load() || !a.lease.request.browser(r) || !a.lease.live() {
 		ownerDenied(w)
 		return
 	}
@@ -228,7 +236,7 @@ func (h *ownerTerminal) action(w http.ResponseWriter, r *http.Request, op protoc
 		}
 		defer a.reading.Store(false)
 	case protocol.ShellStop:
-		if len(v) != 1 {
+		if len(v) != 1 || !a.stopping.CompareAndSwap(false, true) {
 			ownerDenied(w)
 			return
 		}
@@ -265,7 +273,12 @@ func (h *ownerTerminal) action(w http.ResponseWriter, r *http.Request, op protoc
 	}
 	reply, err := a.lease.request.callShell(r, a.lease, f)
 	if err != nil {
-		a.lease.cancel()
+		// Stop aborts a pending browser read before awaiting the Agent's
+		// teardown acknowledgement. That canceled read must not race the
+		// authorized stop. A lost browser still hits the heartbeat deadline.
+		if !a.stopping.Load() && !(op == protocol.ShellRead && r.Context().Err() != nil) {
+			a.lease.cancel()
+		}
 		ownerDenied(w)
 		return
 	}

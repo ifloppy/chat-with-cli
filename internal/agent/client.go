@@ -25,6 +25,7 @@ type PrivateDesktopConfig struct{ OwnerID string }
 type Client struct {
 	PrivateDesktop   *PrivateDesktopConfig      // dedicated one-shot, no MCP on this connection
 	PrivateTerminal  *PrivateTerminalConfig     // explicit private project capability, never from a guest grant
+	HostTerminal     *HostTerminalConfig        // separate owner-only local opt-in on this signed OAuth connection
 	Workbench        protocol.WorkbenchHandlers // nil unless explicitly enrolled on this device
 	Engine           *engine.Engine
 	URL              string
@@ -386,7 +387,7 @@ func (c *Client) serve(parent context.Context, conn *websocket.Conn, socketToken
 			continue
 		}
 		callCtx := ctx
-		if request.Method == protocol.OwnerShellMethod && owner != nil {
+		if (request.Method == protocol.OwnerShellMethod || request.Method == protocol.HostShellMethod) && owner != nil && request.Method == owner.purpose {
 			callCtx = context.WithValue(ctx, ownerSocketKey{}, owner)
 		}
 		if protocol.WorkbenchMethod(request.Method).Valid() {
@@ -443,7 +444,11 @@ func (c *Client) sendCapabilities(ctx context.Context, conn *websocket.Conn, pri
 		}
 	}
 	if privateTerminal {
-		features = append(features, protocol.OwnerShellMethod)
+		if c.HostTerminal != nil {
+			features = append(features, protocol.HostShellMethod)
+		} else {
+			features = append(features, protocol.OwnerShellMethod)
+		}
 	}
 	if c.Engine.AndroidComputerUse() {
 		features = append(features, "android_computer_use_v1")
@@ -473,7 +478,7 @@ func (c *Client) handle(ctx context.Context, request protocol.Request) protocol.
 	if c.PrivateDesktop != nil || request.Method == protocol.OwnerDesktopMethod {
 		return protocol.Response{ID: request.ID, Error: "private desktop requires a separate socket"}
 	}
-	if request.Method == protocol.OwnerShellMethod {
+	if request.Method == protocol.OwnerShellMethod || request.Method == protocol.HostShellMethod {
 		return c.handleOwnerShell(ctx, request)
 	}
 	if method := protocol.WorkbenchMethod(request.Method); method.Valid() {

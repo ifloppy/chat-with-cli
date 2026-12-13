@@ -34,9 +34,9 @@ func (s *Server) brokerCallAllowedLocked(ctx context.Context, userID, route, met
 		return ok && d.g != nil && d.g.s == s && d.g.challenge.Route == route &&
 			d.g.challenge.OwnerID == userID && d.validLocked(now)
 	}
-	if method == protocol.OwnerShellMethod {
+	if method == protocol.OwnerShellMethod || method == protocol.HostShellMethod {
 		d, ok := ctx.Value(ownerShellDispatchKey{}).(ownerShellDispatch)
-		return ok && d.request != nil && d.request.s == s && d.request.challenge.Route == route &&
+		return ok && d.request != nil && d.request.s == s && d.request.challenge.Purpose == method && d.request.challenge.Route == route &&
 			d.request.challenge.OwnerID == userID && d.validLocked(now)
 	}
 	d, workbench := ctx.Value(workbenchDispatchKey{}).(workbenchDispatch)

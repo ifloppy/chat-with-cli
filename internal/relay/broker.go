@@ -144,7 +144,7 @@ func (b *Broker) DeviceSupportsFeature(device, feature string) bool {
 }
 
 func (b *Broker) Call(ctx context.Context, device, method string, raw json.RawMessage) (json.RawMessage, error) {
-	if protocol.WorkbenchMethod(method).Valid() || method == protocol.OwnerShellMethod || method == protocol.OwnerDesktopMethod {
+	if protocol.WorkbenchMethod(method).Valid() || method == protocol.OwnerShellMethod || method == protocol.HostShellMethod || method == protocol.OwnerDesktopMethod {
 		return nil, errors.New("workbench methods are not MCP tools")
 	}
 	return b.call(ctx, device, method, raw, "")
@@ -163,7 +163,7 @@ func (b *Broker) OwnerShellCall(ctx context.Context, frame protocol.OwnerShellFr
 	if err != nil || len(payload) > protocol.MaxOwnerShellFrame {
 		return reply, denied
 	}
-	raw, err := b.call(ctx, frame.Scope.Route, protocol.OwnerShellMethod, payload, frame.Scope.ConnectionID)
+	raw, err := b.call(ctx, frame.Scope.Route, frame.Scope.Purpose, payload, frame.Scope.ConnectionID)
 	if err != nil || len(raw) > protocol.MaxOwnerShellFrame || json.Unmarshal(raw, &reply) != nil ||
 		(frame.Op == protocol.ShellConsent) != (reply.Proof != nil) || len(reply.Data) > 8192 ||
 		(frame.Op != protocol.ShellRead && len(reply.Data) != 0) {

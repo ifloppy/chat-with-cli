@@ -4,7 +4,8 @@
   "use strict";
   const get = id => document.getElementById(id);
   const scope = get("session").dataset, screen = get("screen");
-  const ownerMode = scope.mode === "owner";
+  const hostMode = scope.mode === "host";
+  const ownerMode = hostMode || scope.mode === "owner";
   const nonce = document.currentScript.nonce;
   // xterm creates styles for its cell metrics and palette. Give only the
   // renderer its own document facade; do not loosen CSP or patch the page.
@@ -51,7 +52,7 @@
       csrf_token: scope.csrf, route: scope.route, grant_id: scope.grant, session: scope.id, ...fields
     });
     const signal = AbortSignal.timeout(6000);
-    const prefix = ownerMode ? "/account/private-terminal/" : "/account/workbench/terminal/";
+    const prefix = hostMode ? "/account/host-terminal/" : ownerMode ? "/account/private-terminal/" : "/account/workbench/terminal/";
     const res = await fetch(prefix + action, {
       headers: ownerMode ? {"X-CWC-Owner-CSRF": scope.csrf} : {},
       method: "POST", body, credentials: "same-origin", cache: "no-store",

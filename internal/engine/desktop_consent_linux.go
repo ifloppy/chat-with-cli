@@ -54,6 +54,10 @@ var consentWindow string
 type desktopPrompt func(context.Context) (*exec.Cmd, error)
 
 func waylandConsentWindow(ctx context.Context) (*exec.Cmd, error) {
+	return waylandPrompt(ctx, consentWindow+"\napp, window = create_window()\nsys.exit(app.exec())\n")
+}
+
+func waylandPrompt(ctx context.Context, script string) (*exec.Cmd, error) {
 	dir, socket := os.Getenv("XDG_RUNTIME_DIR"), os.Getenv("WAYLAND_DISPLAY")
 	if !filepath.IsAbs(dir) || socket == "" || socket == "." || socket == ".." || filepath.Base(socket) != socket {
 		return nil, errCurrentDesktop
@@ -64,7 +68,7 @@ func waylandConsentWindow(ctx context.Context) (*exec.Cmd, error) {
 			return nil, errCurrentDesktop
 		}
 	}
-	cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-B", "-u", "-c", consentWindow+"\napp, window = create_window()\nsys.exit(app.exec())\n")
+	cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-B", "-u", "-c", script)
 	cmd.Dir = "/"
 	cmd.Env = []string{"PATH=/usr/bin", "LANG=C.UTF-8", "HOME=/nonexistent", "QT_QPA_PLATFORM=wayland", "XDG_SESSION_TYPE=wayland",
 		"XDG_RUNTIME_DIR=" + dir, "WAYLAND_DISPLAY=" + socket}

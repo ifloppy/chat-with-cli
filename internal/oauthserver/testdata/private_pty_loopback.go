@@ -5,6 +5,7 @@ package oauthserver
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -35,7 +36,11 @@ func init() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	fmt.Println("Chromium → private OAuth → signed Agent → private project PTY passed")
+	if os.Getenv("CWC_TEST_HOST_MODE") == "1" {
+		fmt.Println("Chromium → public account → signed Agent → owner host PTY passed")
+	} else {
+		fmt.Println("Chromium → private OAuth → signed Agent → private project PTY passed")
+	}
 	os.Exit(0)
 }
 
@@ -45,14 +50,30 @@ func runPrivateBrowser() error {
 		return err
 	}
 	defer os.RemoveAll(base)
+	host := os.Getenv("CWC_TEST_HOST_MODE") == "1"
+	home := filepath.Join(base, "fixture-home")
+	mode, method := ModePrivate, protocol.OwnerShellMethod
 	project, state := filepath.Join(base, "project"), filepath.Join(base, "device-state")
+	if host {
+		if err := os.Mkdir(home, 0700); err != nil {
+			return err
+		}
+		mode, method = ModePublic, protocol.HostShellMethod
+		project = filepath.Join(home, "real-project")
+	}
 	if err := os.Mkdir(project, 0700); err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(project, "fixture-source.txt"), []byte("device-side-marker\n"), 0600); err != nil {
 		return err
 	}
-	e, err := engine.New(engine.Config{Roots: []string{project}, StateDir: state, AllowExec: true, AllowFileWrite: true, ExecSandbox: "landlock", MaxActiveTasks: 1})
+	cfg := engine.Config{Roots: []string{project}, StateDir: state, AllowExec: true, AllowFileWrite: true, ExecSandbox: "landlock", MaxActiveTasks: 1}
+	if host {
+		cfg.ExecSandbox = "none"
+		cfg.AllowScreen, cfg.AllowAccessibility, cfg.AllowComputerControl = true, true, true
+		cfg.KillSwitchPath = filepath.Join(base, "kill")
+	}
+	e, err := engine.New(cfg)
 	if err != nil {
 		return err
 	}
@@ -68,7 +89,7 @@ func runPrivateBrowser() error {
 		return errors.New("fixture is not IPv4 loopback")
 	}
 	password := randomToken(32)
-	s, err := New(Config{PublicURL: origin, Mode: ModePrivate, ModeConfigured: true, EnforceSingleWriter: true, OwnerPassword: password, StateDir: filepath.Join(base, "relay")})
+	s, err := New(Config{PublicURL: origin, Mode: mode, ModeConfigured: true, EnforceSingleWriter: true, OwnerPassword: password, StateDir: filepath.Join(base, "relay")})
 	if err != nil {
 		return err
 	}
@@ -89,6 +110,13 @@ func runPrivateBrowser() error {
 	var token string
 	s.mu.Lock()
 	owner := s.users[s.usernames["owner"]]
+	if host {
+		owner, err = s.createUserLocked("owner", password)
+		if err != nil {
+			s.mu.Unlock()
+			return err
+		}
+	}
 	guest, err := s.createUserLocked("guest", randomToken(24))
 	s.clients["loopback"] = Client{ID: "loopback", Approved: true, DeviceID: key.ID(), DevicePublicKey: deviceidentity.EncodePublicKey(key.PublicKey()), DeviceKeyVerified: true}
 	resource := s.absolute("/agent/" + route)
@@ -98,6 +126,10 @@ func runPrivateBrowser() error {
 	if err == nil {
 		token, _, _, err = s.issueTokensLocked("loopback", owner.ID, resource, "agent:connect offline_access")
 	}
+	if host {
+		now := time.Now().Unix()
+		s.deviceShares[deviceShareKey(route, guest.ID)] = deviceShare{ID: randomToken(24), Route: route, OwnerID: owner.ID, RecipientID: guest.ID, CreatedAt: now, AcceptedAt: now, InviteExpires: now + int64(shareInviteLifetime/time.Second), Permissions: shareAll}
+	}
 	s.mu.Unlock()
 	if err != nil {
 		return err
@@ -106,7 +138,18 @@ func runPrivateBrowser() error {
 	if err != nil {
 		return err
 	}
-	if err := s.RegisterPrivateTerminal(mux, b, PrivateTerminalConfig{Enabled: true, OwnerID: owner.ID, Route: route, ProjectWrite: true}); err != nil {
+	if host {
+		s.SetDeviceStatusProvider(func() map[string]DeviceStatus {
+			v := b.DeviceStatuses()[route]
+			return map[string]DeviceStatus{route: {Device: route, Online: v.Online, ConnectedAt: v.ConnectedAt, ConnectionID: v.ConnectionID, Capabilities: v.Capabilities}}
+		})
+		if err := s.RegisterWorkbenchPilot(mux, b, WorkbenchPilotConfig{Terminal: true}); err != nil {
+			return err
+		}
+		if err := s.RegisterHostTerminal(mux, b, HostTerminalConfig{Enabled: true, OwnerID: owner.ID, Route: route}); err != nil {
+			return err
+		}
+	} else if err := s.RegisterPrivateTerminal(mux, b, PrivateTerminalConfig{Enabled: true, OwnerID: owner.ID, Route: route, ProjectWrite: true}); err != nil {
 		return err
 	}
 	srv.StartTLS()
@@ -138,17 +181,34 @@ func runPrivateBrowser() error {
 				}
 			}},
 	}
+	readDecisions, decisions, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer readDecisions.Close()
+	defer decisions.Close()
+	var observed atomic.Bool
+	if host {
+		provider, err := e.HostPTYFixture(home, readDecisions, &prompts)
+		if err != nil {
+			return err
+		}
+		a.PrivateTerminal = nil
+		a.HostTerminal = &agent.HostTerminalConfig{OwnerID: owner.ID, Provider: provider}
+		a.OnToolCall = func(agent.ToolCall) { observed.Store(true) }
+	}
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); _ = a.Run(ctx) }()
 	defer func() { cancel(); b.DisconnectDevice(route); <-stopped }()
 	until := time.Now().Add(5 * time.Second)
-	for !b.DeviceSupportsFeature(route, protocol.OwnerShellMethod) {
+	for !b.DeviceSupportsFeature(route, method) {
 		if time.Now().After(until) {
 			return errors.New("signed Agent did not advertise private terminal")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if _, err := b.Call(ctx, route, protocol.OwnerShellMethod, nil); err == nil {
+	connection := b.DeviceStatuses()[route].ConnectionID
+	if _, err := b.Call(ctx, route, method, nil); err == nil {
 		return errors.New("MCP path accepted private method")
 	}
 
@@ -157,6 +217,9 @@ func runPrivateBrowser() error {
 	cmd.Env = append(os.Environ(), "CWC_TEST_PRIVATE_URL="+origin, "CWC_TEST_PRIVATE_PASSWORD="+password,
 		"CWC_TEST_GUEST="+guestID, "CWC_TEST_COOKIE="+sessionCookie, "NODE_EXTRA_CA_CERTS="+ca,
 		"CWC_TEST_PRIVATE_PIN="+base64.StdEncoding.EncodeToString(pin[:]))
+	if host {
+		cmd.Env = append(cmd.Env, "CWC_TEST_HOST_HOME="+home, fmt.Sprintf("CWC_TEST_HOST_UID=%d", os.Getuid()))
+	}
 	cmd.Stderr = os.Stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -177,7 +240,7 @@ func runPrivateBrowser() error {
 	}()
 	events := bufio.NewScanner(out)
 	for i, decision := range []string{"deny", "allow"} {
-		if !events.Scan() || events.Text() != decision {
+		if !events.Scan() || events.Text() != decision && !(host && decision == "allow" && strings.HasPrefix(events.Text(), "allow:") && len(events.Text()) == 12) {
 			return errors.New("expected local decision")
 		}
 		deadline := time.Now().Add(4 * time.Second)
@@ -187,7 +250,17 @@ func runPrivateBrowser() error {
 		if prompts.Load() != int32(i+1) {
 			return errors.New("expected exactly one local device prompt")
 		}
-		allow <- (decision == "allow")
+		if host {
+			action := "reject"
+			if decision == "allow" {
+				action = strings.TrimPrefix(events.Text(), "allow:")
+			}
+			if _, err := decisions.WriteString(action); err != nil {
+				return err
+			}
+		} else {
+			allow <- (decision == "allow")
+		}
 		if _, err := fmt.Fprintln(ack, "confirmed"); err != nil {
 			return err
 		}
@@ -201,6 +274,18 @@ func runPrivateBrowser() error {
 		return errors.New("private PTY not running before revocation")
 	}
 	switch end {
+	case "kill":
+		if err := os.WriteFile(cfg.KillSwitchPath, []byte("stop"), 0600); err != nil {
+			return err
+		}
+	case "localstop":
+		if _, err := decisions.WriteString("cancel"); err != nil {
+			return err
+		}
+	case "browserstop":
+		if _, err := fmt.Fprintln(ack, "stop-now"); err != nil {
+			return err
+		}
 	case "revoke":
 		// Revoking the synthetic OAuth Agent token removes the signed socket.
 		s.mu.Lock()
@@ -228,6 +313,40 @@ func runPrivateBrowser() error {
 	}
 	if err := cmd.Wait(); err != nil {
 		return err
+	}
+	if host {
+		if observed.Load() {
+			return errors.New("owner PTY reached MCP tool observer")
+		}
+		if end != "revoke" {
+			status := b.DeviceStatuses()[route]
+			if !status.Online || status.ConnectionID != connection {
+				return errors.New("ordinary signed Agent connection lost")
+			}
+		}
+		if err := filepath.WalkDir(base, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if p == home {
+				return filepath.SkipDir
+			}
+			if !d.Type().IsRegular() {
+				return nil
+			}
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			for _, term := range []string{"browser-edit", "device-side-marker", "fixture-check", home} {
+				if bytes.Contains(data, []byte(term)) {
+					return errors.New("terminal content leaked into state or audit")
+				}
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
 	}
 	saved, err := os.ReadFile(filepath.Join(project, "result.txt"))
 	if err != nil || string(saved) != "browser-edit\n" {

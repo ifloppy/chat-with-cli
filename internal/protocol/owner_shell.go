@@ -10,6 +10,7 @@ import (
 // The Relay selects one of these constants; browser input never selects an RPC.
 const (
 	OwnerShellMethod   = deviceidentity.OwnerShell
+	HostShellMethod    = deviceidentity.HostShell
 	MaxOwnerShellFrame = 16 << 10
 )
 
@@ -41,7 +42,7 @@ type OwnerShellReply struct {
 func (f OwnerShellFrame) Valid() bool {
 	c := f.Scope
 	now := time.Now().Unix()
-	if c.Purpose != deviceidentity.OwnerShell || !c.AllowInput || c.OwnerID == "" || c.Route == "" || c.Origin == "" ||
+	if (c.Purpose != deviceidentity.OwnerShell && c.Purpose != deviceidentity.HostShell) || c.Purpose == deviceidentity.HostShell && c.ProjectWrite || !c.AllowInput || c.OwnerID == "" || c.Route == "" || c.Origin == "" ||
 		c.BrowserID == "" || c.GrantID == "" || c.ConnectionID == "" || c.ExpiresAt <= now || c.ExpiresAt > now+300 ||
 		c.ConfirmBy > c.ExpiresAt {
 		return false

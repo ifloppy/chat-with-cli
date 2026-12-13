@@ -1,0 +1,75 @@
+// This file is present only in a test overlay. It cannot authorize a session
+// in a real binary. The desktop and shell have no access to the operator's
+// home, display, login bus, or network.
+package engine
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync/atomic"
+)
+
+// HostPTYFixture uses the normal Linux process supervisor around a test-only
+// shell wrapper. Its only writable host bind is the disposable fixture home.
+func (e *Engine) HostPTYFixture(home string, decisions *os.File, prompts *atomic.Int32) (HostTerminal, error) {
+	if !filepath.IsAbs(home) || filepath.Base(home) != "fixture-home" {
+		return nil, errPrivatePTY
+	}
+	local := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(local, 0700); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(local, "fixture-check"), []byte("#!/bin/sh\necho local-tool-ok\n"), 0700); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(home, ".bashrc"), []byte("PS1='fixture-home$ '\n"), 0600); err != nil {
+		return nil, err
+	}
+	shell := filepath.Join(home, "fixture-shell")
+	const wrapper = `#!/bin/sh
+set -eu
+exec /usr/bin/bwrap --unshare-all --die-with-parent --cap-drop ALL \
+    --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+    --dev /dev --proc /proc --tmpfs /tmp --bind "$HOME" "$HOME" --chdir "$HOME" \
+    --setenv SHELL /bin/bash -- /bin/bash "$@"
+`
+	if err := os.WriteFile(shell, []byte(wrapper), 0700); err != nil {
+		return nil, err
+	}
+	h := &hostProvider{e: e, account: hostAccount{name: "fixture-user", shell: shell, home: home, path: local + ":/usr/bin:/bin"}}
+	h.prompt = func(ctx context.Context) (*exec.Cmd, error) {
+		const script = `
+from PySide6.QtTest import QTest
+app,window=create_window()
+assert app.platformName()=="offscreen"
+assert window.stop.text()=="拒绝" and not window.approved
+def decision():
+    msg=os.read(3,8)
+    if msg==b"cancel":
+        window.stop.click()
+    elif msg==b"reject":
+        window.stop.click()
+    elif msg==b"bad":
+        QTest.keyClicks(window.code,"xxxxxx")
+        QTimer.singleShot(500,window.allow.click)
+    elif len(msg)==6:
+        assert msg.decode("ascii")==window.request["BrowserID"][:6]
+        QTest.keyClicks(window.code,msg.decode("ascii"))
+        QTimer.singleShot(500,window.allow.click)
+    else:
+        window.close()
+channel=QSocketNotifier(3,QSocketNotifier.Type.Read)
+channel.activated.connect(lambda *_:decision())
+sys.exit(app.exec())
+`
+		prompts.Add(1)
+		cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-B", "-u", "-c", hostConsentWindow+script)
+		cmd.Dir = "/"
+		cmd.Env = []string{"QT_QPA_PLATFORM=offscreen", "HOME=" + home, "PATH=/usr/bin", "LANG=C.UTF-8"}
+		cmd.ExtraFiles = []*os.File{decisions}
+		return cmd, nil
+	}
+	return h, nil
+}

@@ -31,13 +31,16 @@ type privateOwnerRequest struct {
 	challenge          deviceidentity.OwnerChallenge
 	key                ed25519.PublicKey
 	confirmed, claimed atomic.Bool
+	// Host scope is pinned by the operator and requires a separate password
+	// check. No bearer, cookie or hash is sent to the Agent or browser.
+	passwordVersion string
 }
 
 func (s *Server) preparePrivateOwner(r *http.Request, b *relay.Broker, cfg privateOwnerResource) *privateOwnerRequest {
 	if !cfg.Enabled || cfg.OwnerID == "" || cfg.Route == "" || b == nil || r == nil || r.Method != http.MethodGet ||
 		r.Host != s.base.Host || r.URL.RawQuery != "" || len(r.Header.Values("Authorization")) != 0 ||
 		cfg.ProjectWrite && (cfg.Purpose != deviceidentity.OwnerShell || !cfg.AllowInput) ||
-		!(cfg.Purpose == deviceidentity.OwnerShell || cfg.Purpose == deviceidentity.CurrentDesktop && cfg.AllowInput) {
+		!(cfg.Purpose == deviceidentity.OwnerShell || (cfg.Purpose == deviceidentity.HostShell || cfg.Purpose == deviceidentity.CurrentDesktop) && cfg.AllowInput) {
 		return nil
 	}
 	cookies := r.CookiesNamed(sessionCookie)
@@ -52,6 +55,9 @@ func (s *Server) preparePrivateOwner(r *http.Request, b *relay.Broker, cfg priva
 	}
 	s.mu.Lock()
 	g.key, _ = deviceidentity.DecodePublicKey(s.deviceRecords[cfg.Route].DevicePublicKey)
+	if cfg.Purpose == deviceidentity.HostShell {
+		g.passwordVersion = tokenKey(s.users[cfg.OwnerID].PasswordHash)
+	}
 	allowed := g.validLocked("", now)
 	s.mu.Unlock()
 	if !allowed {
@@ -78,10 +84,20 @@ func (g *privateOwnerRequest) validLocked(fingerprint string, now time.Time) boo
 	session, ok := s.sessions[g.session]
 	_, recovery := s.ephemeralSessions[g.session]
 	age := now.Sub(time.Unix(session.LastReauthAt, 0))
-	if s.cfg.Mode != ModePrivate || !s.cfg.ModeConfigured || s.base.Scheme != "https" || s.cfg.AllowLegacyUnboundAgents ||
+	if c.Purpose == deviceidentity.HostShell {
+		pin := s.hostTerminal
+		if s.cfg.Mode != ModePublic || !pin.Enabled || pin.OwnerID != c.OwnerID || pin.Route != c.Route ||
+			!c.AllowInput || c.ProjectWrite || g.passwordVersion == "" || s.users[c.OwnerID].PasswordHash == "" ||
+			tokenKey(s.users[c.OwnerID].PasswordHash) != g.passwordVersion {
+			return false
+		}
+	} else if s.cfg.Mode != ModePrivate || !s.users[c.OwnerID].Admin || age < 0 || age > 15*time.Minute {
+		return false
+	}
+	if !s.cfg.ModeConfigured || s.base.Scheme != "https" || s.cfg.AllowLegacyUnboundAgents ||
 		s.stateLease == nil || s.persistenceFault || s.killSwitch || !s.agentEnabled || !s.mcpEnabled ||
-		!ok || recovery || session.UserID != c.OwnerID || session.Expires <= now.Unix() || age < 0 || age > 15*time.Minute ||
-		!s.activeUserLocked(c.OwnerID) || !s.users[c.OwnerID].Admin || now.Unix() >= c.ExpiresAt ||
+		!ok || recovery || session.UserID != c.OwnerID || session.Expires <= now.Unix() ||
+		!s.activeUserLocked(c.OwnerID) || now.Unix() >= c.ExpiresAt ||
 		s.devices[c.Route] != c.OwnerID || !s.deviceAccessLocked(c.OwnerID, c.Route, "agent:connect", now) {
 		return false
 	}
@@ -121,6 +137,12 @@ func (g *privateOwnerRequest) confirmBrowser(r *http.Request) (deviceidentity.Ow
 		return deviceidentity.OwnerChallenge{}, false
 	}
 	fields := 4
+	if g.challenge.Purpose == deviceidentity.HostShell {
+		fields++
+		if len(r.PostForm["password"]) != 1 || r.PostForm.Get("password") == "" {
+			return deviceidentity.OwnerChallenge{}, false
+		}
+	}
 	if g.challenge.Purpose == deviceidentity.OwnerShell && g.challenge.ProjectWrite {
 		fields++
 		if r.PostForm.Get("project_write") != "yes" {
@@ -140,6 +162,15 @@ func (g *privateOwnerRequest) confirmBrowser(r *http.Request) (deviceidentity.Ow
 	}
 	for _, values := range r.PostForm {
 		if len(values) != 1 {
+			return deviceidentity.OwnerChallenge{}, false
+		}
+	}
+	if g.challenge.Purpose == deviceidentity.HostShell {
+		g.s.mu.Lock()
+		user := g.s.users[g.challenge.OwnerID]
+		ok := g.validLocked("", time.Now()) && time.Now().Unix() < g.challenge.ConfirmBy
+		g.s.mu.Unlock()
+		if !ok || !g.s.allowRate(r, "host-terminal-password", 5, time.Minute) || !g.s.verifyAccountPassword(user, r.PostForm.Get("password")) {
 			return deviceidentity.OwnerChallenge{}, false
 		}
 	}
@@ -240,9 +271,9 @@ func (l *privateOwnerLease) allows(r *http.Request, action privateOwnerAction) b
 	case ownerView, ownerInput:
 		return c.Purpose == deviceidentity.CurrentDesktop
 	case ownerRead:
-		return c.Purpose == deviceidentity.OwnerShell
+		return c.Purpose == deviceidentity.OwnerShell || c.Purpose == deviceidentity.HostShell
 	case ownerWrite, ownerResize:
-		return c.Purpose == deviceidentity.OwnerShell && c.AllowInput
+		return (c.Purpose == deviceidentity.OwnerShell || c.Purpose == deviceidentity.HostShell) && c.AllowInput
 	case ownerStop:
 		return true
 	default:
@@ -272,7 +303,7 @@ type privateOwnerShellLease struct {
 }
 
 func (l *privateOwnerLease) shell(r *http.Request) (privateOwnerShellLease, bool) {
-	if l == nil || l.request.challenge.Purpose != deviceidentity.OwnerShell || !l.request.browser(r) || !l.live() ||
+	if l == nil || (l.request.challenge.Purpose != deviceidentity.OwnerShell && l.request.challenge.Purpose != deviceidentity.HostShell) || !l.request.browser(r) || !l.live() ||
 		!l.consumed.CompareAndSwap(false, true) {
 		return privateOwnerShellLease{}, false
 	}
