@@ -9,9 +9,10 @@ import (
 // Private owner operations are not MCP tools or guest workbench actions.
 // The Relay selects one of these constants; browser input never selects an RPC.
 const (
-	OwnerShellMethod   = deviceidentity.OwnerShell
-	HostShellMethod    = deviceidentity.HostShell
-	MaxOwnerShellFrame = 16 << 10
+	OwnerShellMethod      = deviceidentity.OwnerShell
+	HostShellMethod       = deviceidentity.HostShell
+	HostShellCancelPrefix = "host-shell-stop:"
+	MaxOwnerShellFrame    = 16 << 10
 )
 
 type OwnerShellOp string

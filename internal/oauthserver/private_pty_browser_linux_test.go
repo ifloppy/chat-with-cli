@@ -61,7 +61,7 @@ func runPTYBrowser(t *testing.T, host bool) {
 	}
 	ends := []string{"revoke", "disconnect", "logout"}
 	if host {
-		ends = append(ends, "localstop", "kill", "browserstop")
+		ends = append(ends, "localstop", "kill", "browserstop", "pending")
 	}
 	if sel := os.Getenv("CWC_HOST_PTY_CASE"); host && sel != "" {
 		ends = []string{sel}

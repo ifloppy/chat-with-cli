@@ -99,6 +99,30 @@ with sync_playwright() as pw:
             denied(owner, password="not-the-correct-password")
             page.locator("input[name=password]").fill(password)
         request = page.get_by_role("button", name="申请主机终端" if host else "Request project terminal")
+        if host and os.environ["CWC_TEST_PRIVATE_END"] == "pending":
+            denied(other, "stop")
+            denied(guest, "stop")
+            denied(owner, "stop", token="invalid")
+            denied(owner, "stop", origin="https://example.invalid")
+            for mode in ("stop", "unload", "abort"):
+                if mode != "stop":
+                    assert page.goto(prefix).ok
+                    page.locator("input[name=password]").fill(password)
+                request.click()
+                device(mode, "shown")
+                if mode == "stop":
+                    page.get_by_role("button", name="取消申请").click()
+                    expect(page.locator("#status")).to_contain_text("已取消")
+                elif mode == "unload":
+                    assert page.goto(account).ok
+                else:
+                    # Lose the explicit cancellation POST: the aborted
+                    # approval request alone must dismiss the device prompt.
+                    page.route(prefix + "/stop", lambda route: route.abort())
+                    page.evaluate("controller.abort()")
+                device("canceled", "gone")
+            assert not errors, errors
+            raise SystemExit(0)
         request.click()
         device("deny", "confirmed")
         expect(page.locator("#status")).to_contain_text("已拒绝" if host else "declined")

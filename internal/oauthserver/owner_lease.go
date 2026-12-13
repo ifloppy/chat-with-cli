@@ -31,6 +31,7 @@ type privateOwnerRequest struct {
 	challenge          deviceidentity.OwnerChallenge
 	key                ed25519.PublicKey
 	confirmed, claimed atomic.Bool
+	hostShellStopped   atomic.Bool
 	// Host scope is pinned by the operator and requires a separate password
 	// check. No bearer, cookie or hash is sent to the Agent or browser.
 	passwordVersion string
@@ -76,6 +77,9 @@ func (s *Server) preparePrivateOwner(r *http.Request, b *relay.Broker, cfg priva
 // private-looking URL. Do not treat ephemeral recovery sessions as logins.
 func (g *privateOwnerRequest) validLocked(fingerprint string, now time.Time) bool {
 	s, c := g.s, g.challenge
+	if g.hostShellStopped.Load() {
+		return false
+	}
 	select {
 	case <-s.usageStop:
 		return false

@@ -72,3 +72,53 @@ func TestPrivateTerminalRequiresSignedSocketAndExactApproval(t *testing.T) {
 		t.Fatal("local decline not honored")
 	}
 }
+
+type cancelHostFixture struct{ entered chan string }
+
+func (f *cancelHostFixture) EnabledFor(*engine.Engine) bool { return true }
+func (f *cancelHostFixture) Request(ctx context.Context, ch deviceidentity.OwnerChallenge) (engine.HostApproval, error) {
+	f.entered <- ch.GrantID
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestHostTerminalCancelBeforeStartAndDuringPrompt(t *testing.T) {
+	e, err := engine.New(engine.Config{StateDir: t.TempDir(), Roots: []string{t.TempDir()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	provider := &cancelHostFixture{entered: make(chan string, 2)}
+	socket := &ownerSocket{host: provider, purpose: deviceidentity.HostShell}
+	ch := deviceidentity.OwnerChallenge{Purpose: deviceidentity.HostShell, GrantID: "early", ConfirmBy: time.Now().Unix() + 55, ExpiresAt: time.Now().Unix() + 120}
+	socket.abortHost("early")
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if _, ok := socket.consent(ctx, e, ch); ok || len(provider.entered) != 0 {
+		t.Fatal("canceled grant reached device admission")
+	}
+	ch.GrantID = "fresh"
+	done := make(chan bool, 1)
+	go func() { _, ok := socket.consent(ctx, e, ch); done <- ok }()
+	select {
+	case id := <-provider.entered:
+		if id != "fresh" {
+			t.Fatal("unexpected grant")
+		}
+	case <-ctx.Done():
+		t.Fatal("fresh grant blocked")
+	}
+	socket.abortHost("early")
+	if socket.hostLifetime.Err() != nil {
+		t.Fatal("stale cancellation affected fresh grant")
+	}
+	socket.abortHost(ch.GrantID)
+	select {
+	case ok := <-done:
+		if ok || socket.pending.GrantID != "" || socket.deciding || socket.hostLifetime.Err() != context.Canceled {
+			t.Fatal("pending consent survived cancellation")
+		}
+	case <-ctx.Done():
+		t.Fatal("device prompt did not stop")
+	}
+}

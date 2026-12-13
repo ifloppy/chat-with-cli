@@ -35,10 +35,16 @@ type HostTerminalConfig struct {
 
 type ownerSocketKey struct{}
 type ownerSocket struct {
-	config   PrivateTerminalConfig
-	purpose  string
-	host     engine.HostTerminal
-	approval engine.HostApproval
+	config       PrivateTerminalConfig
+	purpose      string
+	host         engine.HostTerminal
+	approval     engine.HostApproval
+	connection   string
+	hostGrant    string
+	hostLifetime context.Context
+	stopHost     context.CancelFunc
+	// Separate per-socket tombstones; no shared state with desktop grants.
+	canceled protocol.DesktopCancellations
 	origin   string
 	sign     func(deviceidentity.OwnerChallenge) (deviceidentity.OwnerProof, error)
 	mu       sync.Mutex
@@ -106,7 +112,7 @@ func (c *Client) handleOwnerShell(ctx context.Context, req protocol.Request) pro
 	}
 	ch := frame.Scope
 	if ch.Purpose != socket.purpose || req.Method != socket.purpose || ch.Route != "id/"+c.DeviceID || ch.Origin != socket.origin || ch.OwnerID != socket.config.OwnerID ||
-		ch.ProjectWrite != socket.config.AllowProjectWrite {
+		ch.ProjectWrite != socket.config.AllowProjectWrite || socket.host != nil && (socket.connection == "" || socket.connection != ch.ConnectionID) {
 		return denied
 	}
 	var reply protocol.OwnerShellReply
@@ -142,15 +148,51 @@ func (c *Client) handleOwnerShell(ctx context.Context, req protocol.Request) pro
 	return protocol.Response{ID: req.ID, Result: raw}
 }
 
+// The socket reader must remain non-blocking. The grant's context covers
+// the prompt, the approval-to-open handoff, and the whole live PTY.
+func (s *ownerSocket) abortHost(grant string) {
+	if s.host == nil || grant == "" || len(grant) > 128 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.canceled.Stop(grant, time.Now().Unix())
+	if s.hostGrant != grant {
+		return
+	}
+	if s.stopHost != nil {
+		s.stopHost()
+	}
+	if s.pending.GrantID == grant {
+		s.pending = deviceidentity.OwnerChallenge{}
+		s.approval = nil
+	}
+}
+
 func (s *ownerSocket) consent(parent context.Context, e *engine.Engine, ch deviceidentity.OwnerChallenge) (deviceidentity.OwnerProof, bool) {
 	s.mu.Lock()
-	if s.deciding || s.active != nil || s.pending.ConfirmBy > time.Now().Unix() {
+	if s.deciding || s.active != nil || s.pending.ConfirmBy > time.Now().Unix() || s.host != nil && s.canceled.Blocks(ch, time.Now().Unix()) {
 		s.mu.Unlock()
 		return deviceidentity.OwnerProof{}, false
 	}
 	s.deciding = true
+	if s.host != nil {
+		if s.stopHost != nil {
+			s.stopHost()
+		}
+		s.hostLifetime, s.stopHost = context.WithDeadline(parent, time.Unix(ch.ExpiresAt, 0))
+		s.hostGrant = ch.GrantID
+		parent = s.hostLifetime
+	}
 	s.mu.Unlock()
-	defer func() { s.mu.Lock(); s.deciding = false; s.mu.Unlock() }()
+	defer func() {
+		s.mu.Lock()
+		s.deciding = false
+		if s.host != nil && s.pending != ch {
+			s.stopHost()
+		}
+		s.mu.Unlock()
+	}()
 	kill, stop := e.WorkbenchContext(parent)
 	defer stop()
 	ctx, cancel := context.WithDeadline(kill, time.Unix(ch.ConfirmBy, 0))
@@ -176,6 +218,11 @@ func (s *ownerSocket) consent(parent context.Context, e *engine.Engine, ch devic
 		return deviceidentity.OwnerProof{}, false
 	}
 	s.mu.Lock()
+	if s.host != nil && (parent.Err() != nil || s.canceled.Blocks(ch, time.Now().Unix())) {
+		s.mu.Unlock()
+		approval.Close()
+		return deviceidentity.OwnerProof{}, false
+	}
 	s.approval = approval
 	s.pending = ch
 	s.mu.Unlock()
@@ -187,6 +234,13 @@ func (s *ownerSocket) open(parent context.Context, e *engine.Engine, ch deviceid
 	if s.deciding || s.active != nil || s.pending != ch {
 		s.mu.Unlock()
 		return false
+	}
+	if s.host != nil {
+		if s.hostGrant != ch.GrantID || s.hostLifetime == nil || s.hostLifetime.Err() != nil || s.canceled.Blocks(ch, time.Now().Unix()) {
+			s.mu.Unlock()
+			return false
+		}
+		parent = s.hostLifetime
 	}
 	approval := s.approval
 	s.approval = nil

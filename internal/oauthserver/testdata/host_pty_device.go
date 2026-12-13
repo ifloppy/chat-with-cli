@@ -62,6 +62,11 @@ def decision():
         window.close()
 channel=QSocketNotifier(3,QSocketNotifier.Type.Read)
 channel.activated.connect(lambda *_:decision())
+def mark_visible():
+    if window.isVisible():
+        with open(os.path.join(os.environ["HOME"],"visible"),"a") as f:
+            f.write("1")
+QTimer.singleShot(450,mark_visible)
 sys.exit(app.exec())
 `
 		prompts.Add(1)
@@ -72,4 +77,8 @@ sys.exit(app.exec())
 		return cmd, nil
 	}
 	return h, nil
+}
+
+func HostPTYFixturePromptPending(h HostTerminal) bool {
+	return h.(*hostProvider).pending.Load()
 }

@@ -201,7 +201,7 @@ func (c *Client) Run(ctx context.Context) error {
 				}
 				header.Set(deviceidentity.HeaderChallenge, challenge)
 				header.Set(deviceidentity.HeaderProof, proof)
-				if c.HostDesktop != nil {
+				if c.HostDesktop != nil || c.HostTerminal != nil {
 					header.Set(protocol.HostDesktopRequestHeader, "1")
 				}
 			}
@@ -345,6 +345,12 @@ func (c *Client) serve(parent context.Context, conn *websocket.Conn, socketToken
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	owner := c.ownerShellSocket(socketToken)
+	if owner != nil && owner.host != nil {
+		owner.connection, _ = ctx.Value(desktopLinkKey{}).(string)
+		if owner.connection == "" {
+			owner = nil
+		}
+	}
 	ctx = c.hostDesktopLink(ctx, socketToken, owner)
 	workbenchCtx := ctx
 	if len(c.Workbench) > 0 {
@@ -370,6 +376,10 @@ func (c *Client) serve(parent context.Context, conn *websocket.Conn, socketToken
 			continue
 		}
 		if request.Method == protocol.MethodRPCCancel {
+			if owner != nil && owner.host != nil && strings.HasPrefix(request.ID, protocol.HostShellCancelPrefix) {
+				owner.abortHost(strings.TrimPrefix(request.ID, protocol.HostShellCancelPrefix))
+				continue
+			}
 			if authority := currentDesktopLink(ctx); authority != nil && strings.HasPrefix(request.ID, protocol.HostDesktopCancelPrefix) {
 				authority.abort(strings.TrimPrefix(request.ID, protocol.HostDesktopCancelPrefix))
 				continue

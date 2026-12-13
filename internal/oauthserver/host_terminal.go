@@ -56,19 +56,39 @@ var hostConfirmation = template.Must(template.New("host-confirmation").Parse(`<!
 <input type="hidden" name="input" value="yes"><input type="hidden" name="confirm" value="yes">
 <label>重新验证 CWC 账号密码 <input type="password" name="password" autocomplete="current-password" maxlength="512" required></label>
 <button>申请主机终端</button></form>
+<button type="button" id="cancel" hidden>取消申请</button>
 <p id="status" role="status">申请后请在本机核对设备并输入确认码。75 秒内有效。</p></main>
 <script nonce="{{.Nonce}}">
 const request=document.getElementById("request"),statusLine=document.getElementById("status");
+const cancelButton=document.getElementById("cancel"),controller=new AbortController();
+const headers={"X-CWC-Owner-CSRF":request.dataset.csrf};
+let pending=false;
+function cancelIntent(){
+ if(!pending)return;
+ pending=false;
+ cancelButton.hidden=true;
+ statusLine.textContent="已取消申请。请刷新后重试。";
+ const timer=setTimeout(()=>controller.abort(),1500);
+ void fetch("/account/host-terminal/stop",{method:"POST",credentials:"same-origin",redirect:"error",cache:"no-store",headers,body:new URLSearchParams(),keepalive:true})
+  .catch(()=>{}).finally(()=>{clearTimeout(timer);controller.abort();});
+}
+cancelButton.onclick=cancelIntent;
+window.addEventListener("pagehide",cancelIntent);
 request.onsubmit=async event=>{
  event.preventDefault();
  const body=new URLSearchParams(new FormData(request));
  request.elements.password.value="";
+ pending=true;
+ cancelButton.hidden=false;
  request.querySelector("button").disabled=true;
  statusLine.textContent="在本机 CWC 窗口输入本次确认码：{{.Code}}";
  try {
-  const result=await fetch("/account/host-terminal/approve",{method:"POST",credentials:"same-origin",redirect:"error",cache:"no-store",headers:{"X-CWC-Owner-CSRF":request.dataset.csrf},body,signal:AbortSignal.timeout(80000)});
+  const result=await fetch("/account/host-terminal/approve",{method:"POST",credentials:"same-origin",redirect:"error",cache:"no-store",headers,body,signal:AbortSignal.any([controller.signal,AbortSignal.timeout(80000)])});
+  if(!pending)return;
   if(result.status!==204) throw Error();
+  pending=false;
+  cancelButton.hidden=true;
   location.replace("/account/host-terminal/session");
- } catch { statusLine.textContent="验证失败、已拒绝或已超时。请刷新后重试。"; }
+ } catch { if(pending){cancelIntent();statusLine.textContent="验证失败、已拒绝或已超时。请刷新后重试。";} }
 };
 </script></body></html>`))

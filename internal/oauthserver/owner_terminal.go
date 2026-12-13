@@ -146,7 +146,6 @@ func (h *ownerTerminal) approve(w http.ResponseWriter, r *http.Request) {
 	h.mu.Unlock()
 	lease := g.startShell(context.Background(), r)
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if h.pending != g || lease == nil || r.Context().Err() != nil {
 		if lease != nil {
 			lease.cancel()
@@ -154,14 +153,18 @@ func (h *ownerTerminal) approve(w http.ResponseWriter, r *http.Request) {
 		if h.pending == g {
 			h.pending = nil
 		}
+		h.mu.Unlock()
+		g.endHostShell()
 		ownerDenied(w)
 		return
 	}
 	h.pending = nil
 	a := &ownerBrowser{id: randomToken(24), lease: lease, started: time.Now()}
 	h.current = a
+	h.mu.Unlock()
 	go func() {
 		a.watch()
+		g.endHostShell()
 		h.mu.Lock()
 		if h.current == a {
 			h.current = nil
@@ -204,8 +207,47 @@ func (h *ownerTerminal) view(w http.ResponseWriter, r *http.Request) {
 	_ = terminalTemplate.Execute(w, terminalPage{Nonce: nonce, CSRF: a.lease.request.csrf, Session: a.id, Private: true, Host: h.resource.Purpose == deviceidentity.HostShell, ProjectWrite: h.resource.ProjectWrite})
 }
 
+func (g *privateOwnerRequest) endHostShell() {
+	if g != nil && g.challenge.Purpose == deviceidentity.HostShell && !g.hostShellStopped.Swap(true) && g.confirmed.Load() {
+		g.broker.EndHostTerminal(g.challenge)
+	}
+}
+
+// An empty Stop belongs to the confirmation document, not a viewed session.
+// The original login, exact Origin and one-use CSRF must match. A reordered
+// Stop can also consume an intent before its approval POST is admitted.
+func (h *ownerTerminal) cancelIntent(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	g := h.pending
+	switch {
+	case g != nil && g.browser(r):
+		h.pending = nil
+	case h.current != nil && !h.current.viewed.Load() && h.current.lease.request.browser(r):
+		g = h.current.lease.request
+		h.current.lease.cancel()
+	default:
+		h.mu.Unlock()
+		ownerDenied(w)
+		return
+	}
+	h.mu.Unlock()
+	g.endHostShell()
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *ownerTerminal) action(w http.ResponseWriter, r *http.Request, op protocol.OwnerShellOp) {
 	w.Header().Set("Cache-Control", "no-store")
+	if op == protocol.ShellStop && h.resource.Purpose == deviceidentity.HostShell {
+		r.Body = http.MaxBytesReader(w, r.Body, 2048)
+		if r.ParseForm() != nil {
+			ownerDenied(w)
+			return
+		}
+		if len(r.PostForm) == 0 {
+			h.cancelIntent(w, r)
+			return
+		}
+	}
 	a := h.active()
 	if a == nil || a.stopping.Load() || !a.viewed.Load() || !a.lease.request.browser(r) || !a.lease.live() {
 		ownerDenied(w)

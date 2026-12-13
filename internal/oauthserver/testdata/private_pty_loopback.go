@@ -239,6 +239,41 @@ func runPrivateBrowser() error {
 		}
 	}()
 	events := bufio.NewScanner(out)
+	if host && os.Getenv("CWC_TEST_PRIVATE_END") == "pending" {
+		for i, mode := range []string{"stop", "unload", "abort"} {
+			if !events.Scan() || events.Text() != mode {
+				return errors.New("missing cancellation case")
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				info, err := os.Stat(filepath.Join(home, "visible"))
+				if err == nil && info.Size() == int64(i+1) && engine.HostPTYFixturePromptPending(a.HostTerminal.Provider) {
+					break
+				}
+				if time.Now().After(deadline) {
+					return fmt.Errorf("%s: no visible device prompt", mode)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			fmt.Fprintln(ack, "shown")
+			if !events.Scan() || events.Text() != "canceled" {
+				return errors.New("missing cancellation")
+			}
+			deadline = time.Now().Add(2 * time.Second)
+			for engine.HostPTYFixturePromptPending(a.HostTerminal.Provider) {
+				if time.Now().After(deadline) {
+					return fmt.Errorf("%s: orphaned device prompt", mode)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			status := b.DeviceStatuses()[route]
+			if e.PrivatePTYFixtureDone() != nil || observed.Load() || !status.Online || status.ConnectionID != connection || prompts.Load() != int32(i+1) {
+				return fmt.Errorf("%s: cancellation opened a PTY or disturbed the enrolled Agent", mode)
+			}
+			fmt.Fprintln(ack, "gone")
+		}
+		return cmd.Wait()
+	}
 	for i, decision := range []string{"deny", "allow"} {
 		if !events.Scan() || events.Text() != decision && !(host && decision == "allow" && strings.HasPrefix(events.Text(), "allow:") && len(events.Text()) == 12) {
 			return errors.New("expected local decision")
