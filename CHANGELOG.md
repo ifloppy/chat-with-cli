@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.0-alpha.24 · 2026-12-13
+
+- Make the local CWC confirmation click optional for [Host terminal](docs/host-terminal.md)
+  and [Current desktop](docs/host-desktop.md). Run `cwc agent approval` on the device
+  to see both settings. Set each permission separately to `auto` or `ask`.
+- The default is `ask`. Opt-in belongs to the existing owner, enrolled device,
+  site, and capability. Switching to `ask` ends automatic grants and restores the
+  confirmation step. The device still shows a Stop control. Current desktop
+  still requires the Wayland screen picker.
+- Website sign-in and existing owner/device checks remain in place. No links or
+  invitations gain host access. Upgrade the Relay and Agent together.
+
 ## 0.1.0-alpha.23 · 2026-12-13
 
 - Reuse the owner's valid website login for [Host terminal](docs/host-terminal.md)
