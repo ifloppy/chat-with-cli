@@ -750,6 +750,8 @@ func runRelay(args []string) error {
 	fs := flag.NewFlagSet("relay", flag.ContinueOnError)
 	var privateTerminal privateTerminalFlags
 	privateTerminal.flags(fs, false)
+	var privateDesktop privateDesktopFlags
+	privateDesktop.flags(fs, false)
 	var bench relayWorkbenchOptions
 	bench.flags(fs)
 	listen := fs.String("listen", "127.0.0.1:8765", "HTTP listen address")
@@ -927,6 +929,10 @@ func runRelay(args []string) error {
 	if err := bench.validate(strings.ToLower(strings.TrimSpace(*mode)), strings.TrimSpace(*publicURL)); err != nil {
 		return err
 	}
+	privateDesktopCfg, err := privateDesktop.relay(strings.TrimSpace(*publicURL), strings.ToLower(strings.TrimSpace(*mode)), modeConfigured, *allowLegacyUnboundAgents)
+	if err != nil {
+		return err
+	}
 	privateTerminalCfg, err := privateTerminal.relay(strings.TrimSpace(*publicURL), strings.ToLower(strings.TrimSpace(*mode)), modeConfigured, *allowLegacyUnboundAgents)
 	if err != nil {
 		return err
@@ -1013,6 +1019,9 @@ func runRelay(args []string) error {
 			return out
 		})
 		oauth.RegisterRoutes(mux)
+		if err := oauth.RegisterPrivateDesktop(mux, broker, privateDesktopCfg); err != nil {
+			return err
+		}
 		if err := oauth.RegisterPrivateTerminal(mux, broker, privateTerminalCfg); err != nil {
 			return err
 		}
@@ -1301,6 +1310,8 @@ func runAgentCommand(command string, args []string) error {
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	var privateTerminal privateTerminalFlags
 	privateTerminal.flags(fs, true)
+	var privateDesktop privateDesktopFlags
+	privateDesktop.flags(fs, true)
 	workbench := addWorkbenchAgentFlags(fs)
 	roots, profile, allowFileWrite, allowExec, execSandbox, allowScreen, allowAccessibility, allowComputer, computerPersist, stateDir, killSwitchPath, maxActiveTasks := addEngineFlags(fs)
 	relayURL := fs.String("relay", defaultPublicRelayURL, "relay base URL (defaults to the community public Relay)")
@@ -1494,6 +1505,9 @@ func runAgentCommand(command string, args []string) error {
 	if err := workbench.configure(fs, client, *approvalMode, *profile, values); err != nil {
 		return err
 	}
+	if err := privateDesktop.device(client, *approvalMode, *profile); err != nil {
+		return err
+	}
 	client.OnToolCall = audit.observe
 	if *approvalMode == approvalAsk {
 		approver, closer, err := newTTYRequestApprover()
@@ -1527,6 +1541,10 @@ func runAgentCommand(command string, args []string) error {
 		log.Printf("Agent authentication: browser OAuth (credentials: %s)", *credentials)
 	}
 	log.Printf("agent %q connecting to %s", *device, *relayURL)
+	if client.PrivateDesktop != nil {
+		log.Printf("Dedicated current desktop only; no MCP. Open %s/account/private-desktop as the owner. Ending this session exits the Agent.", strings.TrimRight(*relayURL, "/"))
+		return client.Run(ctx)
+	}
 	log.Printf("Account MCP endpoint: %s/mcp", strings.TrimRight(*relayURL, "/"))
 	if *deviceID != "" {
 		log.Printf("Device-pinned MCP endpoint: %s/mcp/id/%s", strings.TrimRight(*relayURL, "/"), *deviceID)

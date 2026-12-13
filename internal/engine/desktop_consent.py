@@ -120,6 +120,16 @@ class DesktopConsent(QWidget):
 def create_window():
     request = json.loads(sys.stdin.buffer.readline(4096))
     app = QApplication(["cwc-private-desktop"])
+    # The portal keeps absolute pointer coordinates on the selected stream,
+    # but keyboard input goes to the seat's focused window. Do not start a
+    # multi-monitor session, or continue through a display layout change.
+    screens = app.screens()
+    if len(screens) != 1:
+        raise SystemExit("CWC current desktop requires exactly one screen")
     window = DesktopConsent(request)
+    app.screenAdded.connect(window.close)
+    app.screenRemoved.connect(window.close)
+    screens[0].geometryChanged.connect(window.close)
+    screens[0].logicalDotsPerInchChanged.connect(window.close)
     window.show()
     return app, window

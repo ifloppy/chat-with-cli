@@ -38,6 +38,7 @@ const (
 )
 
 type peer struct {
+	desktop        bool
 	connectionID   string
 	device         string
 	broker         *Broker
@@ -143,7 +144,7 @@ func (b *Broker) DeviceSupportsFeature(device, feature string) bool {
 }
 
 func (b *Broker) Call(ctx context.Context, device, method string, raw json.RawMessage) (json.RawMessage, error) {
-	if protocol.WorkbenchMethod(method).Valid() || method == protocol.OwnerShellMethod {
+	if protocol.WorkbenchMethod(method).Valid() || method == protocol.OwnerShellMethod || method == protocol.OwnerDesktopMethod {
 		return nil, errors.New("workbench methods are not MCP tools")
 	}
 	return b.call(ctx, device, method, raw, "")
@@ -192,6 +193,9 @@ func (b *Broker) call(ctx context.Context, device, method string, raw json.RawMe
 	b.mu.RUnlock()
 	if p == nil {
 		return nil, fmt.Errorf("device %q is offline", device)
+	}
+	if p.desktop != (method == protocol.OwnerDesktopMethod) {
+		return nil, errors.New("private desktop reserves this device connection")
 	}
 	if strings.HasPrefix(method, "mcp_") && !b.DeviceSupportsGateway(device) {
 		return nil, errors.New("this Agent does not advertise MCP gateway support; upgrade the workstation Agent and refresh MCP tools")
@@ -455,13 +459,24 @@ func (b *Broker) LegacyAgentHandler(agentToken string) http.HandlerFunc {
 }
 
 func (b *Broker) acceptAgent(w http.ResponseWriter, r *http.Request, device string) {
+	b.acceptPeer(w, r, device, false)
+}
+func (b *Broker) acceptPeer(w http.ResponseWriter, r *http.Request, device string, desktop bool) {
 	b.mu.RLock()
-	_, replacing := b.peers[device]
+	prior, replacing := b.peers[device]
 	full := len(b.peers) >= b.maxConnections
 	b.mu.RUnlock()
+	if replacing && (desktop || prior.desktop) {
+		http.Error(w, "device already connected; close the existing Agent before switching", http.StatusConflict)
+		return
+	}
 	if full && !replacing {
 		http.Error(w, "agent connection limit reached", http.StatusServiceUnavailable)
 		return
+	}
+	connection := protocol.NewID()
+	if desktop {
+		w.Header().Set(protocol.DesktopConnectionHeader, connection)
 	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{})
 	if err != nil {
@@ -469,7 +484,7 @@ func (b *Broker) acceptAgent(w http.ResponseWriter, r *http.Request, device stri
 	}
 	conn.SetReadLimit(32 << 20)
 	now := time.Now()
-	p := &peer{connectionID: protocol.NewID(), device: device, broker: b, conn: conn, credentialHash: TokenFingerprint(bearerToken(r.Header.Get("Authorization"))), pending: make(map[string]chan protocol.Response), done: make(chan struct{}), connectedAt: now, lastSeen: now}
+	p := &peer{desktop: desktop, connectionID: connection, device: device, broker: b, conn: conn, credentialHash: TokenFingerprint(bearerToken(r.Header.Get("Authorization"))), pending: make(map[string]chan protocol.Response), done: make(chan struct{}), connectedAt: now, lastSeen: now}
 	if !b.peerAuthorized(p) {
 		_ = conn.Close(websocket.StatusPolicyViolation, "authorization revoked")
 		return
@@ -477,6 +492,11 @@ func (b *Broker) acceptAgent(w http.ResponseWriter, r *http.Request, device stri
 
 	b.mu.Lock()
 	old := b.peers[device]
+	if old != nil && (old.desktop || desktop) {
+		b.mu.Unlock()
+		p.close("device already connected")
+		return
+	}
 	b.peers[device] = p
 	b.mu.Unlock()
 	if old != nil {

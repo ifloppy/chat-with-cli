@@ -21,6 +21,10 @@ def local_action():
         os._exit(5)
     if mode == "hide":
         window.hide()
+    elif mode == "display-added":
+        app.screenAdded.emit(app.primaryScreen())
+    elif mode == "resized":
+        app.primaryScreen().geometryChanged.emit(app.primaryScreen().geometry())
     elif mode == "stalled":
         window.timer.stop()
     else:

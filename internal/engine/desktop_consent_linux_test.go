@@ -26,7 +26,7 @@ func TestCurrentDesktopLocalConsent(t *testing.T) {
 		t.Fatal("private namespace required")
 	}
 	t.Setenv("XDG_SESSION_TYPE", "wayland")
-	for _, mode := range []string{"reject", "timeout", "wrong-lease", "portal-denied", "pending-stop", "stop", "hide", "stalled", "engine-end", "revoked"} {
+	for _, mode := range []string{"reject", "timeout", "wrong-lease", "portal-denied", "pending-stop", "stop", "hide", "display-added", "resized", "stalled", "engine-end", "revoked"} {
 		t.Run(mode, func(t *testing.T) {
 			portal := newPortalStub(t, "BLUE", mode == "portal-denied")
 			e := testDesktopSource(t).engine

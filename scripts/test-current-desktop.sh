@@ -6,20 +6,26 @@ cd "$(dirname "$0")/.."
 browser=()
 case ${1:-} in
   "") ;;
-  --browser)
+  --browser|--private)
     driver=${CWC_TEST_PLAYWRIGHT_DRIVER:-$(python3 -B -P -c 'from importlib.util import find_spec; from pathlib import Path; print(Path(find_spec("playwright").origin).parent / "driver/package")')}
     [[ "$driver" = /* && -f "$driver/index.js" && -d "$driver/lib" && -x /usr/lib/chromium/chromium ]]
-    browser=(--ro-bind "$driver" /test-driver --ro-bind "$PWD/scripts/test-current-browser.cjs" /test-browser.cjs
+    script=test-current-browser.cjs
+    if [[ "$1" == --private ]]; then script=test-private-desktop.cjs; fi
+    browser=(--ro-bind "$driver" /test-driver --ro-bind "$PWD/scripts/$script" /test-browser.cjs
              --setenv CWC_CURRENT_DESKTOP_BROWSER 1 --ro-bind /etc/fonts /etc/fonts)
     ;;
   --consent)
     browser=(--setenv CWC_CURRENT_DESKTOP_CONSENT 1 --ro-bind /etc/fonts /etc/fonts)
     ;;
-  *) echo "usage: $0 [--browser|--consent]" >&2; exit 2 ;;
+  *) echo "usage: $0 [--browser|--consent|--private]" >&2; exit 2 ;;
 esac
 tmp=$(mktemp -d)
 trap 'rm -f -- "$tmp/engine.test"; rmdir "$tmp"' EXIT
-GOPROXY=off go test -race -c -o "$tmp/engine.test" ./internal/engine
+if [[ ${1:-} == --private ]]; then
+  GOPROXY=off python3 -I -B scripts/build-private-desktop-fixture.py "$tmp/engine.test"
+else
+  GOPROXY=off go test -race -c -o "$tmp/engine.test" ./internal/engine
+fi
 exec 6<<<"tester:x:$(id -u):$(id -g):Fixture:/home/test:/usr/bin/sh"
 exec 7<<<"tester:x:$(id -g):"
 timeout 115s /usr/bin/bwrap --unshare-all --die-with-parent --new-session --cap-drop ALL --clearenv \

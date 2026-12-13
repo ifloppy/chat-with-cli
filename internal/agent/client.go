@@ -20,7 +20,10 @@ import (
 	"github.com/ifloppy/chat-with-cli/internal/protocol"
 )
 
+type PrivateDesktopConfig struct{ OwnerID string }
+
 type Client struct {
+	PrivateDesktop   *PrivateDesktopConfig      // dedicated one-shot, no MCP on this connection
 	PrivateTerminal  *PrivateTerminalConfig     // explicit private project capability, never from a guest grant
 	Workbench        protocol.WorkbenchHandlers // nil unless explicitly enrolled on this device
 	Engine           *engine.Engine
@@ -128,6 +131,9 @@ func (c *Client) Run(ctx context.Context) error {
 	endpoint, err := agentURLForRoute(c.URL, c.Device, c.DeviceID)
 	if err != nil {
 		return err
+	}
+	if c.PrivateDesktop != nil {
+		return c.runPrivateDesktop(ctx, endpoint)
 	}
 	diagnostics := connectionDiagnostics{enabled: c.DebugConnect}
 	diagnostics.report("connect-start", nil, nil)
@@ -464,6 +470,9 @@ func (c *Client) sendCapabilities(ctx context.Context, conn *websocket.Conn, pri
 }
 
 func (c *Client) handle(ctx context.Context, request protocol.Request) protocol.Response {
+	if c.PrivateDesktop != nil || request.Method == protocol.OwnerDesktopMethod {
+		return protocol.Response{ID: request.ID, Error: "private desktop requires a separate socket"}
+	}
 	if request.Method == protocol.OwnerShellMethod {
 		return c.handleOwnerShell(ctx, request)
 	}

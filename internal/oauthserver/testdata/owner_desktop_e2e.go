@@ -1,0 +1,174 @@
+//go:build linux && !android
+
+package oauthserver
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/ifloppy/chat-with-cli/internal/agent"
+	"github.com/ifloppy/chat-with-cli/internal/authzctx"
+	"github.com/ifloppy/chat-with-cli/internal/deviceidentity"
+	"github.com/ifloppy/chat-with-cli/internal/engine"
+	"github.com/ifloppy/chat-with-cli/internal/protocol"
+	"github.com/ifloppy/chat-with-cli/internal/relay"
+)
+
+func TestCurrentDesktopPrivateLink(t *testing.T) {
+	if os.Getenv("CWC_CURRENT_DESKTOP_FIXTURE") != "1" || os.Getenv("XDG_RUNTIME_DIR") != "/run/test" || os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != "" {
+		t.Fatal("requires isolated consent fixture")
+	}
+	t.Setenv("XDG_SESSION_TYPE", "wayland")
+	for _, mode := range []string{"stop", "deny", "portal-denied", "logout"} {
+		t.Run(mode, func(t *testing.T) { exercisePrivateDisplay(t, mode) })
+	}
+}
+
+func exercisePrivateDisplay(t *testing.T, mode string) {
+	t.Helper()
+	t.Setenv("CWC_QT_ACTION", mode)
+	events := engine.FixtureSelectedMonitor(t, mode == "portal-denied")
+	mux := http.NewServeMux()
+	ts := httptest.NewUnstartedServer(SecurityHeaders(mux))
+	defer ts.Close()
+	const password = "test-only-fixture-owner0123"
+	s, err := New(Config{PublicURL: "https://" + ts.Listener.Addr().String(), Mode: ModePrivate, ModeConfigured: true,
+		EnforceSingleWriter: true, OwnerPassword: password, StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	b := relay.NewBroker()
+	b.SetAgentConnectionAuthorizer(func(route, hash string) bool { return s.VerifyAgentConnection(hash, route) })
+	b.SetCallGuard(s.BeginDeviceCall)
+	b.SetTrafficObserver(s.RecordRelayTraffic)
+	s.SetAgentSessionResetter(b.DisconnectDevice)
+	s.RegisterRoutes(mux)
+	mux.Handle("GET /agent/id/{id}/challenge", s.AgentChallengeHandler())
+	mux.Handle("/agent/id/{id}", s.ProtectScopedResource("agent:connect", b.AgentHandler()))
+	key, err := deviceidentity.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := "id/" + key.ID()
+	s.mu.Lock()
+	owner := s.usernames["owner"]
+	guest, err := s.createUserLocked("guest", "test-only-guest-identity123")
+	s.clients["desktop-fixture"] = Client{ID: "desktop-fixture", Approved: true, DeviceID: key.ID(), DevicePublicKey: deviceidentity.EncodePublicKey(key.PublicKey()), DeviceKeyVerified: true}
+	resource := s.absolute("/agent/" + route)
+	var token string
+	if err == nil {
+		err = s.authorizeResourceLocked(owner, "desktop-fixture", resource)
+	}
+	if err == nil {
+		token, _, _, err = s.issueTokensLocked("desktop-fixture", owner, resource, "agent:connect offline_access")
+	}
+	s.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	guestID, err := s.createSession(guest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.RegisterPrivateDesktop(mux, b, PrivateDesktopConfig{Enabled: true, OwnerID: owner, Route: route}); err != nil {
+		t.Fatal(err)
+	}
+	ts.StartTLS()
+	old := http.DefaultTransport
+	http.DefaultTransport = ts.Client().Transport
+	defer func() { http.DefaultTransport = old }()
+	pin := sha256.Sum256(ts.Certificate().RawSubjectPublicKeyInfo)
+	state := t.TempDir()
+	e, err := engine.New(engine.Config{Roots: []string{t.TempDir()}, StateDir: state, AllowComputerControl: true, AllowScreen: true, KillSwitchPath: state + "/STOP"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	client := agent.Client{Engine: e, URL: ts.URL, DeviceID: key.ID(), Identity: key,
+		TokenProvider: func(context.Context) (string, error) { return token, nil }, PrivateDesktop: &agent.PrivateDesktopConfig{OwnerID: owner}}
+	ended := make(chan error, 1)
+	go func() { ended <- client.Run(ctx) }()
+	deadline := time.Now().Add(4 * time.Second)
+	for !b.DeviceSupportsFeature(route, protocol.OwnerDesktopMethod) {
+		select {
+		case err := <-ended:
+			t.Fatal("private Agent rejected", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no dedicated signed socket")
+		}
+	}
+	original := b.DeviceStatuses()[route].ConnectionID
+	defer b.EndOwnerDesktop(route, original)
+	// A second signed connection must not silently replace the first.
+	for _, suffix := range []string{"", protocol.DesktopSocketSuffix} {
+		nonce, err := s.issueAgentChallenge(resource, tokenKey(token), time.Now().UTC())
+		if err != nil {
+			t.Fatal(err)
+		}
+		sig, err := key.SignProof(resource, token, nonce)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := http.Header{}
+		h.Set("Authorization", "Bearer "+token)
+		h.Set(deviceidentity.HeaderChallenge, nonce)
+		h.Set(deviceidentity.HeaderProof, sig)
+		duplicate, reply, err := websocket.Dial(ctx, "wss"+strings.TrimPrefix(resource, "https")+suffix, &websocket.DialOptions{HTTPClient: ts.Client(), HTTPHeader: h})
+		if err == nil || duplicate != nil || reply == nil || reply.StatusCode != 409 || !b.DesktopReserved(route, original) {
+			t.Fatal("reserved device replaced")
+		}
+	}
+	for _, op := range []string{"system_info", protocol.OwnerDesktopMethod, protocol.OwnerShellMethod} {
+		if _, err := b.Call(authzctx.WithUserID(ctx, owner), route, op, []byte("{}")); err == nil {
+			t.Fatal("MCP entered desktop")
+		}
+	}
+	browser := exec.CommandContext(ctx, "/usr/bin/node", "/test-browser.cjs", ts.URL, mode)
+	browser.Env = []string{"PATH=/usr/bin", "XDG_RUNTIME_DIR=/run/test", "HOME=/home/test", "LANG=C.UTF-8",
+		"TEST_PASSWORD=" + password, "TEST_PIN=" + base64.StdEncoding.EncodeToString(pin[:]), "GUEST=" + guestID}
+	out, err := browser.CombinedOutput()
+	if err != nil {
+		t.Fatalf("Chromium %s: %v %s", mode, err, out)
+	}
+	select {
+	case err := <-ended:
+		if mode == "stop" && err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatal("unclean Agent stop", err)
+		}
+	case <-time.After(3500 * time.Millisecond):
+		t.Fatal("Agent survived browser session")
+	}
+	if mode == "stop" || mode == "logout" {
+		for _, want := range []string{"pointer 800 500", "button 1", "button 0", "key a 1", "key a 0"} {
+			select {
+			case got := <-events:
+				if got != want {
+					t.Fatalf("expected %q, got %q", want, got)
+				}
+			default:
+				t.Fatal("missing input", want)
+			}
+		}
+	}
+	if len(events) != 0 {
+		t.Fatal("unexpected input")
+	}
+	if b.DesktopReserved(route, original) {
+		t.Fatal("route still reserved")
+	}
+}
