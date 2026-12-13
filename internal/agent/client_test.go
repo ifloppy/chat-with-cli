@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -53,6 +55,34 @@ func TestRelayDisconnectReconnectsQuicklyAndPreservesDetachedTask(t *testing.T) 
 	if !ok || info.ID == "" {
 		t.Fatalf("unexpected task_start result: %#v", started)
 	}
+
+	// The deferred Engine.Close signals the detached PTY, but its final
+	// journal write runs asynchronously, even after task_read reports EOF.
+	// Wait for that atomic replacement before TempDir removes the state.
+	journal := filepath.Join(eng.Config().StateDir, "tasks", info.ID+".json")
+	t.Cleanup(func() {
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			data, err := os.ReadFile(journal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var final engine.TaskInfo
+			if err := json.Unmarshal(data, &final); err != nil {
+				t.Fatal(err)
+			}
+			if final.ID != info.ID {
+				t.Fatalf("unexpected task journal ID: %q", final.ID)
+			}
+			if final.EndedAt != nil && final.ExitCode != nil && final.State != "running" {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("detached task was not finalized after close: %s", final.State)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
 
 	connected := make(chan struct{}, 4)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
