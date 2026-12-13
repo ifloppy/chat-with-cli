@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.0-alpha.22 · 2026-12-13
+
+- Add [Host terminal](docs/host-terminal.md) to the existing CWC account
+  website for a pinned, enrolled Linux owner/device pair. Start the user's
+  configured interactive shell in their real home, with their project files
+  and tools. Requires an explicitly unrestricted local profile, not a share.
+- Add experimental current desktop control for a single Linux Wayland screen
+  selected locally, with right-click and editing shortcuts. Tested with
+  synthetic displays, not on physical KDE.
+- Both controls are off by default. Each request requires a fresh account
+  password check and local confirmation. Invitations remain isolated.
+  The trusted Relay can see traffic. Deployment and device updates are separate.
+
 ## 0.1.0-alpha.21 · 2026-12-13
 
 - Add interactive browser terminal input and VT rendering, including Tab,
