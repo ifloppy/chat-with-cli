@@ -82,6 +82,9 @@ func runAgentApproval(args []string) error {
 		fmt.Fprintln(fs.Output(), "Usage: cwc agent approval [--config FILE] [terminal|desktop] [auto|ask]\nDefault ask. Auto still requires a visible stop window and the system desktop picker.")
 	}
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
 	if !workbenchPlatform() {
