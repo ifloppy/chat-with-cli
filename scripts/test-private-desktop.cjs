@@ -30,6 +30,7 @@ async function run() {
     }
     const anon = await context();
     assert.equal((await anon.goto(path)).status(), 403);
+    if (host) assert.equal(await anon.locator('a[href="/account"]').count(), 1);
     const guest = await context();
     await guest.context().addCookies([{ name:"cwc_session", value:process.env.GUEST, url:origin,
       httpOnly:true, secure:true, sameSite:"Strict" }]);
@@ -61,8 +62,11 @@ async function run() {
     const approval = {confirm:"yes",purpose:"current-desktop-v1",input:"yes",route:await start.getAttribute("data-route")};
     if (host) {
       approval.purpose = "host-desktop-v1";
-      approval.password = process.env.TEST_PASSWORD;
-      await page.locator("#password").fill(approval.password);
+      assert.equal(await page.locator("input, [data-code]").count(), 0);
+      assert.equal(await page.locator("button:visible").count(), 1);
+      const visible = await page.locator("body").innerText();
+      assert.match(visible, /Office laptop/);
+      assert(!visible.includes(approval.route) && !visible.includes("确认码"));
     }
     const post = (tab, action, fields, csrf = token) => tab.evaluate(async ({path, action, fields, csrf}) => {
       const result = await fetch(path + "/" + action, {method:"POST",
@@ -82,7 +86,9 @@ async function run() {
     const screen = page.locator("#screen");
     assert(await screen.isHidden());
     const approved = mode==="abort" ? null : page.waitForResponse(r => r.url().endsWith("/approve"));
+    const request = page.waitForRequest(r => r.url().endsWith("/approve"));
     await start.click();
+    assert.deepEqual(Object.fromEntries(new URLSearchParams((await request).postData())), approval);
     if (mode === "abort") {
       await page.waitForTimeout(300);
       assert.equal(await page.evaluate(async ()=>(await fetch("/fixture/check-exclusive",{credentials:"omit"})).status),204);
@@ -113,7 +119,8 @@ async function run() {
       await page.keyboard.press("a");
       assert.equal((await typed).status(),204);
       if (host) {
-        assert.equal(await page.locator("#password").inputValue(),"");
+        assert.equal(await page.locator("button:visible").count(), 1);
+        assert(await page.locator("#stop").isVisible());
         assert.equal(await page.evaluate(async ()=>(await fetch("/fixture/check-exclusive",{credentials:"omit"})).status),204);
       }
       if (host && mode === "stop") {

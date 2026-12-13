@@ -67,7 +67,6 @@ func TestHostDesktopSeparatePublicAuthority(t *testing.T) {
 		t.Fatal("stop before approval was lost")
 	}
 	late := f.post(early, f.sid)
-	late.PostForm.Set("password", "fixture-owner-password-0123")
 	w = httptest.NewRecorder()
 	h.approve(w, late)
 	if w.Code != 403 || early.confirmed.Load() {
@@ -75,14 +74,23 @@ func TestHostDesktopSeparatePublicAuthority(t *testing.T) {
 	}
 	g := f.prepare(t)
 	req := f.post(g, f.sid)
-	if _, ok := g.confirmBrowser(req); ok {
-		t.Fatal("missing fresh password")
-	}
-	req.PostForm.Set("password", "wrong")
-	if _, ok := g.confirmBrowser(req); ok {
-		t.Fatal("invalid password")
-	}
 	req.PostForm.Set("password", "fixture-owner-password-0123")
+	if _, ok := g.confirmBrowser(req); ok {
+		t.Fatal("password submission should not be necessary or accepted")
+	}
+	req.PostForm.Del("password")
+	s.mu.Lock()
+	owner := s.users[f.cfg.OwnerID]
+	changed := owner
+	changed.PasswordHash += "-changed"
+	s.users[f.cfg.OwnerID] = changed
+	s.mu.Unlock()
+	if _, ok := g.confirmBrowser(req); ok {
+		t.Fatal("credential change did not invalidate request")
+	}
+	s.mu.Lock()
+	s.users[f.cfg.OwnerID] = owner
+	s.mu.Unlock()
 	ch, ok := g.confirmBrowser(req)
 	if !ok {
 		t.Fatal("browser approval")
@@ -148,5 +156,21 @@ func TestHostDesktopProtocolOnlyBalancedGestures(t *testing.T) {
 		if frame.Valid() {
 			t.Fatal("unsupported action", op)
 		}
+	}
+}
+
+func TestHostDesktopExpiredLoginUsesAccount(t *testing.T) {
+	f := newOwnerLeaseFixture(t)
+	h := &ownerDesktop{s: f.s, b: f.b, resource: privateOwnerResource{Purpose: deviceidentity.HostDesktop}}
+	r := f.page(f.sid)
+	f.s.mu.Lock()
+	login := f.s.sessions[tokenKey(f.sid)]
+	login.Expires = time.Now().Add(-time.Minute).Unix()
+	f.s.sessions[tokenKey(f.sid)] = login
+	f.s.mu.Unlock()
+	w := httptest.NewRecorder()
+	h.page(w, r)
+	if w.Code != 403 || w.Header().Get("X-CWC-Login") != "/account" || h.pending != nil {
+		t.Fatal("expired login requested desktop")
 	}
 }

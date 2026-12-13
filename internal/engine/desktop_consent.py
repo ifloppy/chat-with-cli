@@ -5,13 +5,13 @@ import sys
 import time
 
 from PySide6.QtCore import QSocketNotifier, QTimer, Qt
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 
 class DesktopConsent(QWidget):
     def __init__(self, request):
         super().__init__()
-        self.code = request["GrantID"][:6] if request["Purpose"] == "host-desktop-v1" else ""
+        host = request["Purpose"] == "host-desktop-v1"
         self.approved = False
         self.exposed = False
         self.deadline = request["ConfirmBy"]
@@ -45,17 +45,17 @@ class DesktopConsent(QWidget):
             return item
 
         self.heading = label("是否允许控制当前桌面？", "heading")
-        label(("当前站点：" if self.code else "私有服务：") + request["Origin"] + "\n设备：" + request["Route"] +
-              "\n所有者：" + request["OwnerID"] + "\n浏览器：" + request["BrowserID"] +
-              ("" if self.code else "\n本次请求：" + request["GrantID"]))
-        self.warning = label("这不是隔离桌面。对方可以看到你选择的屏幕，并向当前会话发送键鼠操作。"
-                             "请先核对浏览器和设备，只批准你本人发起的请求。", "warning")
-        if self.code:
-            label("核对此站点与浏览器。站点管理员可看到画面和输入。请输入浏览器上的 6 位确认码：")
-            self.entry = QLineEdit()
-            self.entry.setMaxLength(6)
-            layout.addWidget(self.entry)
-        self.status = label("需要在本机再次选择屏幕，不会记住此次授权。")
+        if host:
+            label("来自 " + request["Origin"] + "\n这台电脑：" + os.uname().nodename)
+            self.warning = label("仅在你刚从本人账号发起请求时允许。对方可以看见所选屏幕，并操作键鼠。"
+                                 "站点管理员也能看到共享内容。", "warning")
+        else:
+            label("私有服务：" + request["Origin"] + "\n设备：" + request["Route"] +
+                  "\n所有者：" + request["OwnerID"] + "\n浏览器：" + request["BrowserID"] +
+                  "\n本次请求：" + request["GrantID"])
+            self.warning = label("这不是隔离桌面。对方可以看到你选择的屏幕，并向当前会话发送键鼠操作。"
+                                 "请先核对浏览器和设备，只批准你本人发起的请求。", "warning")
+        self.status = label("允许后，请在系统弹窗选择屏幕。本次最多 5 分钟，可随时停止。")
         self.remaining = label("")
         buttons = QHBoxLayout()
         self.stop = QPushButton("拒绝")
@@ -88,19 +88,13 @@ class DesktopConsent(QWidget):
         self.exposed = True
         self.remaining.setText(("最迟结束：" if self.approved else "确认时限：") +
                                f"{remaining // 60:02d}:{remaining % 60:02d}")
-        self.allow.setEnabled(not self.approved and (not self.code or self.entry.text() == self.code))
+        self.allow.setEnabled(not self.approved)
         os.write(1, b".")
 
     def approve(self):
         if self.approved or not self.shown() or not self.exposed or time.time() >= self.deadline:
             self.close()
             return
-        if self.code:
-            if self.entry.text() != self.code:
-                self.close()
-                return
-            self.entry.clear()
-            self.entry.hide()
         self.approved = True
         self.deadline = self.expiry
         self.allow.hide()

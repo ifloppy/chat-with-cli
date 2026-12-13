@@ -85,6 +85,11 @@ func exercisePrivateDisplay(t *testing.T, mode string) {
 	if err == nil {
 		err = s.authorizeResourceLocked(owner, "desktop-fixture", resource)
 	}
+	if err == nil && host {
+		record := s.deviceRecords[route]
+		record.DisplayName = "Office laptop"
+		s.deviceRecords[route] = record
+	}
 	if err == nil {
 		token, _, _, err = s.issueTokensLocked("desktop-fixture", owner, resource, "agent:connect offline_access")
 	}

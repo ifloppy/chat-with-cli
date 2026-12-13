@@ -2,8 +2,8 @@
 (() => {
   const start = document.querySelector("#start");
   const stop = document.querySelector("#stop");
-  const password = document.querySelector("#password");
-  const endpoint = password ? "/account/host-desktop/" : "/account/private-desktop/";
+  const host = start.dataset.purpose === "host-desktop-v1";
+  const endpoint = host ? "/account/host-desktop/" : "/account/private-desktop/";
   const status = document.querySelector("#status");
   const screen = document.querySelector("#screen");
   const paint = screen.getContext("2d", {alpha: false});
@@ -30,6 +30,9 @@
       keepalive: ending,
       signal: ending ? undefined : AbortSignal.any([abort.signal, AbortSignal.timeout(timeout)])
     });
+    if (host && action === "approve" && response.status === 403 && response.headers.get("X-CWC-Login") === "/account") {
+      location.replace("/account");
+    }
     if (!response.ok) throw new Error("session unavailable");
     return response;
   }
@@ -46,7 +49,7 @@
     stop.hidden = true;
     status.textContent = reason === "denied" ? "未获得设备授权" : "已结束控制";
     gesture = null;
-    hint.textContent = password ? "画面已清除。如需重试，请结束其他正在操作设备的任务，确认本机可用后刷新本页。" :
+    hint.textContent = host ? "画面已清除。如需重试，请结束其他正在操作设备的任务，确认本机可用后刷新本页。" :
       "画面已清除。如需再次连接，请在设备上重新启动独占桌面 Agent，然后刷新本页。";
     void send("stop", {}, 2000).catch(() => {}).finally(() => {
       clearTimeout(fallback);
@@ -75,7 +78,7 @@
         screen.hidden = false;
         receipt = next;
         status.textContent = "正在控制当前桌面";
-        hint.textContent = (password ? "支持左右键、短拖、滚轮、单键及常用 Ctrl 编辑键。复制粘贴只使用设备剪贴板。" : "点击画面后可输入单个按键。") +
+        hint.textContent = (host ? "支持左右键、短拖、滚轮、单键及常用 Ctrl 编辑键。复制粘贴只使用设备剪贴板。" : "点击画面后可输入单个按键。") +
           "按 Esc、离开此页或切换标签页会结束控制。";
       } finally {
         image.close();
@@ -96,21 +99,13 @@
   start.addEventListener("click", async () => {
     if (active || start.hidden) return;
     const intent = {confirm:"yes", purpose:start.dataset.purpose, route:start.dataset.route, input:"yes"};
-    if (password) {
-      if (!password.reportValidity()) return;
-      intent.password = password.value;
-      password.value = "";
-      password.disabled = true;
-      hint.textContent = "仅在本机 CWC 窗口输入本次确认码：" + start.dataset.code;
-    }
+    if (host) hint.textContent = "在电脑上点「仅本次允许并选屏」，然后选择要共享的屏幕。";
     active = true;
     start.hidden = true;
     stop.hidden = false;
     status.textContent = "等待设备端确认选屏";
     try {
-      const result = send("approve", intent, 152000);
-      delete intent.password;
-      await result;
+      await send("approve", intent, 152000);
       if (active) void refresh();
     } catch { end("denied"); }
   });
@@ -120,7 +115,7 @@
     const y = Math.floor((event.clientY - box.top) * screen.height / box.height);
     return x >= 0 && y >= 0 && x < screen.width && y < screen.height ? {x, y} : null;
   }
-  if (!password) {
+  if (!host) {
     screen.addEventListener("click", event => {
       const p = point(event);
       if (p) { screen.focus(); input({op:"click", ...p}); }
@@ -163,7 +158,7 @@
       ArrowUp: "Up", Enter: "Enter", Delete: "Delete", Home: "Home", End: "End"};
     const key = Array.from(event.key).length === 1 ? event.key : named[event.key];
     if (typeof key !== "string") return;
-    if (password && (event.ctrlKey || event.shiftKey)) {
+    if (host && (event.ctrlKey || event.shiftKey)) {
       const shortcut = (event.ctrlKey ? "ctrl+" : "") + (event.shiftKey ? "shift+" : "") + key.toLowerCase();
       if (/^(?:ctrl\+(?:[acvxyzsf]|left|right|home|end|shift\+[cvz])|shift\+(?:left|right|up|down|home|end))$/.test(shortcut)) {
         event.preventDefault();

@@ -103,6 +103,9 @@ func (h *ownerDesktop) page(w http.ResponseWriter, r *http.Request) {
 		rateLimited(w, 60)
 		return
 	}
+	if h.resource.Purpose == deviceidentity.HostDesktop && h.s.hostLoginRequired(w, r) {
+		return
+	}
 	g := h.s.preparePrivateOwner(r, h.b, h.resource)
 	if g == nil || !h.b.HasDesktopLink(g.challenge) {
 		desktopDenied(w)
@@ -117,15 +120,25 @@ func (h *ownerDesktop) page(w http.ResponseWriter, r *http.Request) {
 	h.pending = g
 	h.mu.Unlock()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	h.s.mu.Lock()
+	name := h.s.deviceRecords[g.challenge.Route].DisplayName
+	owner := h.s.users[g.challenge.OwnerID].Username
+	h.s.mu.Unlock()
+	if name == "" || name == g.challenge.Route || "id/"+name == g.challenge.Route {
+		name = "我的电脑"
+	}
 	_ = ownerDesktopPage.Execute(w, struct {
-		Nonce, CSRF string
-		Request     deviceidentity.OwnerChallenge
-		Host        bool
-	}{nonce, g.csrf, g.challenge, g.challenge.Purpose == deviceidentity.HostDesktop})
+		Nonce, CSRF, Device, Owner string
+		Request                    deviceidentity.OwnerChallenge
+		Host                       bool
+	}{nonce, g.csrf, name, owner, g.challenge, g.challenge.Purpose == deviceidentity.HostDesktop})
 }
 
 func (h *ownerDesktop) approve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if h.resource.Purpose == deviceidentity.HostDesktop && h.s.hostLoginRequired(w, r) {
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	if !h.s.allowRate(r, "private-desktop-confirm", 12, time.Minute) || r.ParseForm() != nil {
 		desktopDenied(w)
