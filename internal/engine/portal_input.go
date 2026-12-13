@@ -34,6 +34,8 @@ type portalRemoteDesktopSession struct {
 	ownsConn      bool
 	session       dbus.ObjectPath
 	streamID      uint32
+	devices       uint32
+	streams       []portalStream
 	streamWidth   int
 	streamHeight  int
 	restoreToken  string
@@ -335,9 +337,11 @@ func newPortalRemoteDesktopSession(ctx context.Context, conn *dbus.Conn, persist
 			p.restoreToken = strings.TrimSpace(value)
 		}
 	}
+	p.devices, _ = results["devices"].Value().(uint32)
 	if streams, ok := results["streams"]; ok {
 		var decoded []portalStream
 		if streams.Store(&decoded) == nil && len(decoded) > 0 {
+			p.streams = decoded
 			p.streamID = decoded[0].NodeID
 			for _, key := range []string{"logical_size", "size"} {
 				if size, exists := decoded[0].Properties[key]; exists {
