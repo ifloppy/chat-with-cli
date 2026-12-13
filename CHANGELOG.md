@@ -1,6 +1,14 @@
 # Changelog
 
-## 0.1.0-alpha.17 · 2026-12-13
+## 0.1.0-alpha.18 · 2026-12-13
+
+- Preserve short Unix task output even if the command exits before the PTY
+  reader runs. Stop accepting input on exit, and bound the final drain to one
+  second when another process holds the terminal open.
+- Include the client, installer, Web and workbench changes below. The
+  `v0.1.0-alpha.17` tag did not publish release assets.
+
+## 0.1.0-alpha.17 · 2026-12-13 (unpublished candidate)
 
 - Use `cwc` as the short command. Keep `chat-with-cli`, existing service names,
   device identities, configuration paths and release asset names compatible.
