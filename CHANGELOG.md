@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.0-alpha.23 · 2026-12-13
+
+- Reuse the owner's valid website login for [Host terminal](docs/host-terminal.md)
+  and [Current desktop](docs/host-desktop.md). No repeated password or pairing
+  code. Expired sessions return to normal sign-in.
+- Each request still requires one local Allow or Reject decision. The Wayland
+  desktop also needs the system screen picker. Invited users remain isolated.
+- Upgrade the Relay and Agent together. Both controls remain off by default.
+
 ## 0.1.0-alpha.22 · 2026-12-13
 
 - Add [Host terminal](docs/host-terminal.md) to the existing CWC account
