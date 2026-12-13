@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/ifloppy/chat-with-cli/main/install.
 
 ## 2. 连接这台工作站
 
-在 Dashboard 按 **Enter** 设置工作站，保存后再按 **Enter** 登录并启动后台 Agent。没有浏览器时，按 `m` 改用手动登录并启动。按 `o` 修改设置，`q` 只退出界面。旧命令 `chat-with-cli` 仍然有效。
+在 Dashboard 按 **Enter** 设置工作站，保存后再按 **Enter** 登录并启动后台 Agent。没有浏览器时，按 `m` 改用手动登录并启动。托管服务运行后，同一按钮变为停止：按 **Enter** 后用 `y` 确认，此操作会断开当前连接，但不改变登录自启设置。按 `l` 看日志，`o` 修改设置，`q` 只退出界面。前台连接仍由原终端控制。旧命令 `chat-with-cli` 仍然有效。
 
 也可以继续使用等价的命令行方式：
 

@@ -17,7 +17,10 @@ immediately. On the dashboard:
    directory is missing, choose another or explicitly confirm creation.
 2. Press **Enter** again to sign in and start the background Agent. For a
    manual callback, press `m` instead. Neither setup nor installation starts it.
-3. While running, **Enter** opens logs. `o` edits settings and `q` detaches.
+3. The same **Enter** button stops a verified user service or Windows task
+   after `y` confirmation. Stopping interrupts connections, not login startup.
+   Foreground and Termux sessions without a service handle are view-only.
+   `l` opens logs, `o` edits settings and `q` detaches.
    Use `cwc connect` instead for a foreground session.
 
 The bootstrap script detects Linux amd64/arm64 and Termux on Android arm64,

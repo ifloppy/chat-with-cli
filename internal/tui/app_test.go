@@ -69,7 +69,8 @@ func TestConnectingWhenAgentMayBeRunningIsBlocked(t *testing.T) {
 
 func TestServiceStartRequiresConfirmation(t *testing.T) {
 	m := New(filepath.Join(t.TempDir(), "config.toml"))
-	m.data.serviceInstalled = true
+	m.initialized = true
+	m.data.service = serviceState{Installed: true, Ready: true}
 	if nativeAgentBackend {
 		_, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: 's', Text: "s"}))
 		if cmd != nil || m.confirmServiceStart || !strings.Contains(m.notice, "No systemd") {
@@ -106,7 +107,7 @@ func TestDashboardOffersOneNextStepAndDoesNotAutostart(t *testing.T) {
 		t.Fatal("setup must not directly start a connection")
 	}
 	m.Update(commandDoneMsg{action: "Workstation setup"})
-	m.Update(snapshotMsg{config: config.Values{"agent.identity": "test-key"}})
+	m.Update(snapshotMsg{epoch: m.epoch, config: config.Values{"agent.identity": "test-key"}, service: serviceState{Ready: true}})
 	if key, _ := m.dashboardAction(); key != "c" || m.startingAgent {
 		t.Fatal("saved settings should require a separate, explicit start")
 	}
@@ -124,9 +125,9 @@ func TestDashboardOffersOneNextStepAndDoesNotAutostart(t *testing.T) {
 		t.Fatal("manual retry was not available")
 	}
 	m.Update(commandDoneMsg{action: "Managed Agent start"})
-	m.Update(snapshotMsg{service: "running (systemd user)"})
+	m.Update(snapshotMsg{epoch: m.epoch, agentProcess: true})
 	if _, cmd := m.Update(enter); cmd != nil || m.page != 2 || m.startingAgent {
-		t.Fatal("Enter when active must show logs rather than reconnect")
+		t.Fatal("Enter for a foreground session must show logs rather than reconnect")
 	}
 }
 

@@ -13,7 +13,9 @@ go build -o cwc ./cmd/chat-with-cli
 
 For an installed workstation, run `cwc` to open the dashboard. Press Enter
 to configure the workstation, then Enter to sign in and start the Agent. Use
-`m` instead for manual sign-in and startup. Edit settings with `o`. If no Relay is supplied, the client uses the community public Relay
+`m` instead for manual sign-in and startup. On a verified managed service,
+**Enter** then `y` stops the Agent. `l` shows logs. Foreground connections
+stay under their original terminal's control. Edit settings with `o`. If no Relay is supplied, the client uses the community public Relay
 `https://chat-with-cli.iruanp.com`; pass `--relay` to use a private Relay.
 
 Run the local MCP server over stdio for a first smoke test:

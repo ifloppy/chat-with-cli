@@ -12,4 +12,10 @@ func startNativeAgent(_, _ string) error {
 
 func readNativeAgentLogs(_ string, _ int) []string { return nil }
 
-func nativeServiceState() serviceState { return serviceState{Label: "no managed Agent"} }
+func nativeServiceState(_ string) serviceState {
+	return serviceState{Ready: true, Label: "Agent not running"}
+}
+
+func stopNativeAgent(_, _ string) error {
+	return errors.New("no verified managed Agent handle on this platform")
+}

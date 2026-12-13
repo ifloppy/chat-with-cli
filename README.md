@@ -15,7 +15,9 @@ Computer Use controls.
 Run **`cwc`** in a terminal. On the dashboard, press **Enter** to set
 up this workstation, then **Enter** again to sign in and start its background
 Agent. If a browser cannot open, `m` starts with manual sign-in instead.
-When an Agent is already running, Enter opens logs. `o` edits settings and
+Use the same **Enter** button to stop a verified managed Agent (`y` confirms).
+`l` opens logs. Foreground and Termux sessions without a service handle stay
+view-only in the dashboard. `o` edits settings and
 `q` closes the dashboard without stopping the Agent. The default public
 Relay is `https://chat-with-cli.iruanp.com`.
 

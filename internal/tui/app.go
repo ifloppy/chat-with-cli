@@ -22,14 +22,14 @@ import (
 var pages = []string{"Dashboard", "MCP Servers", "Logs", "Settings", "Help"}
 
 type snapshot struct {
-	registry         mcpgateway.Registry
-	config           config.Values
-	service          string
-	serviceInstalled bool
-	agentProcess     bool
-	logs             []string
-	auditLogs        []string
-	err              error
+	registry     mcpgateway.Registry
+	config       config.Values
+	service      serviceState
+	epoch        uint64
+	agentProcess bool
+	logs         []string
+	auditLogs    []string
+	err          error
 }
 
 type snapshotMsg snapshot
@@ -58,6 +58,11 @@ type Model struct {
 	confirmDelete       bool
 	confirmServiceStart bool
 	startingAgent       bool
+	stoppingAgent       bool
+	checkingAgent       bool
+	confirmStop         string
+	reading             bool
+	epoch               uint64
 	logMode             int // 0=runtime, 1=tool audit metadata
 	follow              bool
 	initialized         bool
@@ -88,15 +93,10 @@ func readSnapshot(configPath, registryPath string) tea.Cmd {
 		} else if s.err == nil {
 			s.err = err
 		}
-		state := systemdServiceState()
-		s.serviceInstalled = state.Installed
-		s.service = state.Label
-		s.agentProcess = otherAgentProcessPresent()
-		if !state.Active && s.agentProcess {
-			s.service = "local Agent detected (Relay link unverified)"
-		}
-		if !state.Active && !s.agentProcess && !state.Installed && state.Label == "no managed Agent" {
-			s.service = "Agent not running"
+		s.service = managedState(configPath)
+		s.agentProcess = s.service.External || (!s.service.Active && otherAgentProcessPresent())
+		if s.agentProcess {
+			s.service.Label = "local Agent detected (not managed here)"
 		}
 		if nativeAgentBackend {
 			s.logs = readNativeAgentLogs(configPath, 100)
@@ -118,34 +118,74 @@ func refreshCmd() tea.Cmd {
 	return tea.Tick(time.Second, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
+// Keep one in-flight poll; discard results that predate a service command.
+func (m *Model) refresh() tea.Cmd {
+	if m.reading {
+		return nil
+	}
+	m.reading = true
+	epoch := m.epoch
+	read := readSnapshot(m.configPath, m.path)
+	return func() tea.Msg {
+		s := read().(snapshotMsg)
+		s.epoch = epoch
+		return s
+	}
+}
+
+func (m *Model) refreshAfterCommand() tea.Cmd {
+	m.epoch++
+	m.reading = false
+	m.checkingAgent = true
+	return m.refresh()
+}
+
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(readSnapshot(m.configPath, m.path), refreshCmd())
+	return tea.Batch(m.refresh(), refreshCmd())
 }
 
 func (m *Model) agentRunning() bool {
-	return m.data.agentProcess || strings.HasPrefix(m.data.service, "running")
+	return m.data.agentProcess || m.data.service.Active
 }
 
 func (m *Model) configured() bool {
 	return m.data.config != nil && m.data.config.String("", "agent.identity") != ""
 }
 
-// Enter on Dashboard only offers the next applicable step. Finishing setup
-// never implicitly authorizes a device or launches a background process.
+func (m *Model) busy() bool {
+	return m.startingAgent || m.stoppingAgent || m.checkingAgent || !m.initialized
+}
+
+func (m *Model) canStop() bool {
+	s := m.data.service
+	return !m.busy() && s.Ready && s.Active && s.Instance != ""
+}
+
+// Enter and a click on the same dashboard control use the same guarded action.
 func (m *Model) dashboardAction() (key, label string) {
 	switch {
 	case m.startingAgent:
 		return "", "Starting Agent..."
-	case !m.initialized:
+	case m.stoppingAgent:
+		return "", "Stopping Agent..."
+	case !m.initialized || m.checkingAgent:
 		return "", "Checking workstation..."
+	case m.confirmStop != "":
+		return "", "Stop Agent?  y Confirm   any other key Cancel"
+	case m.canStop():
+		return "stop", "Enter  Stop background Agent"
 	case m.agentRunning():
-		return "l", "Enter  View logs"
+		return "l", "Enter  View logs (not managed here)"
 	case !m.configured():
 		return "o", "Enter  Set up this workstation"
+	case !m.data.service.Ready:
+		return "", "Agent controls unavailable   r Refresh"
 	default:
 		return "c", "Enter  Start background Agent"
 	}
 }
+
+const dashboardButtonRow = 5
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
@@ -154,10 +194,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.addInput.SetWidth(max(8, m.width-8))
 		m.addInput.SetCursor(m.addInput.Position())
 	case snapshotMsg:
+		if v.epoch != m.epoch {
+			return m, nil
+		}
+		m.reading, m.checkingAgent = false, false
+		if m.confirmStop != "" && (!v.service.Ready || !v.service.Active || v.service.Instance != m.confirmStop) {
+			m.confirmStop = ""
+			m.notice = "Agent changed. Stop canceled."
+		}
 		if !m.initialized {
 			// Foreground Agents cannot be retroactively attached to the
 			// journal; show their existing local audit events by default.
-			if v.agentProcess && !strings.HasPrefix(v.service, "running (systemd") {
+			if v.agentProcess {
 				m.logMode = 1
 			}
 			m.initialized = true
@@ -171,18 +219,24 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.cursor = max(0, len(m.data.registry.Servers)-1)
 		}
 	case tickMsg:
-		return m, tea.Batch(readSnapshot(m.configPath, m.path), refreshCmd())
+		return m, tea.Batch(m.refresh(), refreshCmd())
 	case managedAuthorizationMsg:
+		if !m.startingAgent {
+			return m, nil
+		}
 		if v.err != nil {
 			m.startingAgent = false
 			m.notice = "Sign-in failed. c Retry   m Manual login   o Settings"
-			return m, readSnapshot(m.configPath, m.path)
+			return m, m.refresh()
 		}
 		m.notice = "Starting managed Agent in background..."
 		return m, func() tea.Msg {
 			return commandDoneMsg{action: "Managed Agent start", err: startManagedAgent(v.binary, m.configPath)}
 		}
 	case commandDoneMsg:
+		if v.action == "Managed Agent stop" {
+			m.stoppingAgent = false
+		}
 		if v.action == "Managed Agent start" {
 			m.startingAgent = false
 			if v.err == nil {
@@ -199,10 +253,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.notice = v.action + ": " + v.err.Error()
 		} else if v.action == "Managed Agent start" {
 			m.notice = "Managed Agent launch requested; open Logs to verify authentication and connection."
+		} else if v.action == "Managed Agent stop" {
+			m.notice = "Managed Agent stopped. Login startup settings are unchanged."
 		} else {
 			m.notice = v.action + " finished"
 		}
-		return m, readSnapshot(m.configPath, m.path)
+		return m, m.refreshAfterCommand()
 	case tea.KeyPressMsg:
 		key := v.String()
 		if m.input {
@@ -221,6 +277,20 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		if m.confirmStop != "" {
+			instance := m.confirmStop
+			m.confirmStop = ""
+			if (key != "y" && key != "Y") || !m.canStop() || instance != m.data.service.Instance {
+				m.notice = "Agent stop canceled."
+				return m, nil
+			}
+			m.stoppingAgent = true
+			m.notice = "Stopping managed Agent..."
+			path := m.configPath
+			return m, func() tea.Msg {
+				return commandDoneMsg{action: "Managed Agent stop", err: stopManagedAgent(path, instance)}
+			}
+		}
 		if m.confirmServiceStart {
 			m.confirmServiceStart = false
 			if key == "y" || key == "Y" {
@@ -237,7 +307,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.notice = "Deletion canceled"
 			}
 			m.confirmDelete = false
-			return m, readSnapshot(m.configPath, m.path)
+			return m, m.refresh()
 		}
 		if key == "enter" && m.page == 0 {
 			key, _ = m.dashboardAction()
@@ -281,13 +351,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.page == 1 && len(m.data.registry.Servers) > 0 {
 				m.confirmDelete = true
 			}
-		case "c", "C", "m":
-			if m.startingAgent {
-				m.notice = "Agent startup already in progress."
-				return m, nil
+		case "stop":
+			if m.page == 0 && m.canStop() {
+				m.confirmStop = m.data.service.Instance
+				m.notice = "Stopping disconnects active sessions. Login startup settings stay unchanged."
 			}
+		case "c", "C", "m":
 			if m.agentRunning() {
 				m.notice = "An Agent is already running. See Logs -> g for recent tool calls."
+				return m, nil
+			}
+			if m.busy() || !m.data.service.Ready {
+				m.notice = "Wait for Agent status or press r to refresh."
 				return m, nil
 			}
 			if !m.configured() {
@@ -309,8 +384,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return managedAuthorizationMsg{err: err, binary: binary}
 			})
 		case "o":
-			if m.startingAgent {
-				m.notice = "Wait for Agent startup before editing settings."
+			if m.busy() {
+				m.notice = "Wait for Agent status before editing settings."
 				return m, nil
 			}
 			binary, err := os.Executable()
@@ -327,12 +402,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.notice = "No systemd on this platform; use c to start the managed Agent."
 				return m, nil
 			}
-			if !m.data.serviceInstalled {
+			if !m.data.service.Installed {
 				m.notice = "Systemd user service is not installed; press o for setup."
 				return m, nil
 			}
 			if m.agentRunning() {
 				m.notice = "An Agent/CLI process is already active."
+				return m, nil
+			}
+			if m.busy() || !m.data.service.Ready {
+				m.notice = "Wait for Agent status before starting the service."
 				return m, nil
 			}
 			m.confirmServiceStart = true
@@ -344,13 +423,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.page == 2 {
 				m.follow = !m.follow
 				if m.follow {
-					return m, readSnapshot(m.configPath, m.path)
+					return m, m.refresh()
 				}
 			}
 		case "l":
 			m.page = 2
 		case "r":
-			return m, readSnapshot(m.configPath, m.path)
+			return m, m.refresh()
 		}
 	case tea.PasteMsg:
 		if m.input {
@@ -361,6 +440,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseClickMsg:
 		if m.input && v.Button == tea.MouseLeft {
 			m.moveAddInputCursor(v.X, v.Y)
+		} else if m.page == 0 && v.Button == tea.MouseLeft && v.Y == dashboardButtonRow && !m.confirmServiceStart {
+			key, label := m.dashboardAction()
+			if key != "" && v.X >= 2 && v.X < 4+len(label) {
+				return m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+			}
 		}
 	default:
 		// Forward cursor-blink and clipboard-result messages to Bubbles.
@@ -526,23 +610,33 @@ func truncate(s string, n int) string {
 
 func (m *Model) View() tea.View {
 	var b strings.Builder
-	width := max(45, m.width)
-	b.WriteString("\x1b[1;36m CHAT WITH CLI \x1b[0m  Workstation Control Center\n")
+	width := max(20, m.width)
+	b.WriteString(ansi.Truncate("\x1b[1;36m CHAT WITH CLI \x1b[0m  Workstation Control Center", width, "") + "\n")
 	b.WriteString(strings.Repeat("─", min(width, 110)) + "\n")
+	var tabs strings.Builder
 	for i, p := range pages {
 		if i == m.page {
-			fmt.Fprintf(&b, "\x1b[7m %d %s \x1b[0m", i+1, p)
+			fmt.Fprintf(&tabs, "\x1b[7m %d %s \x1b[0m", i+1, p)
 		} else {
-			fmt.Fprintf(&b, " %d %s ", i+1, p)
+			fmt.Fprintf(&tabs, " %d %s ", i+1, p)
 		}
 	}
-	b.WriteString("\n" + strings.Repeat("─", min(width, 110)) + "\n\n")
+	b.WriteString(ansi.Truncate(tabs.String(), width, "") + "\n" + strings.Repeat("─", min(width, 110)) + "\n\n")
+	if m.page == 0 {
+		key, label := m.dashboardAction()
+		if key != "" {
+			fmt.Fprintf(&b, "  \x1b[7m %s \x1b[0m\n", label)
+		} else {
+			fmt.Fprintf(&b, "  %s\n", label)
+		}
+	}
+
 	if m.data.err != nil {
 		fmt.Fprintf(&b, "\x1b[31mConfiguration error: %v\x1b[0m\n", m.data.err)
 	}
 	switch m.page {
 	case 0:
-		fmt.Fprintf(&b, "  Agent service     %s\n", m.data.service)
+		fmt.Fprintf(&b, "  Agent service     %s\n", m.data.service.Label)
 		if m.data.config != nil {
 			fmt.Fprintf(&b, "  Relay             %s\n", m.data.config.String("(not configured)", "agent.relay_url"))
 			fmt.Fprintf(&b, "  Device            %s\n", m.data.config.String("(not configured)", "agent.device"))
@@ -556,11 +650,10 @@ func (m *Model) View() tea.View {
 			}
 		}
 		fmt.Fprintf(&b, "  Gateway exposure  %d enabled\n\n", active)
-		key, label := m.dashboardAction()
-		fmt.Fprintf(&b, "  %s\n", label)
+		key, _ := m.dashboardAction()
 		if key == "c" {
 			b.WriteString("  m Manual sign-in + start   o Edit settings\n")
-		} else if key == "l" {
+		} else if key == "l" || key == "stop" {
 			b.WriteString("  o Edit settings for the next start\n")
 		}
 		b.WriteString("  Quitting the dashboard does not stop the Agent.\n")
@@ -624,10 +717,10 @@ func (m *Model) View() tea.View {
 		b.WriteString("  j / k         Select server       r     Refresh\n")
 		b.WriteString("  q             Quit TUI only       Ctrl+C Quit\n")
 		b.WriteString("  a / e / x / d Add / toggle / expose / delete MCP entry\n\n")
-		b.WriteString("  Enter Next dashboard action   o Workstation settings\n")
+		b.WriteString("  Enter Set up / start / stop   o Workstation settings\n")
 		b.WriteString("  c Start background Agent      m Manual sign-in + start\n")
 		b.WriteString("  l Logs page, g Switch runtime/audit, f Pause/resume log refresh\n")
-		if !nativeAgentBackend && m.data.serviceInstalled {
+		if !nativeAgentBackend && m.data.service.Installed {
 			b.WriteString("  s Start installed user service with confirmation\n")
 		}
 		b.WriteString("  Foreground process detection does NOT verify network connectivity.\n")
@@ -641,7 +734,7 @@ func (m *Model) View() tea.View {
 	b.WriteString("  q Quit UI   Tab Navigate   l Logs   r Refresh   5 Help")
 	view := tea.NewView(b.String())
 	view.AltScreen = true
-	if m.input {
+	if m.input || m.page == 0 {
 		view.MouseMode = tea.MouseModeCellMotion
 	}
 	view.WindowTitle = "Chat With CLI"

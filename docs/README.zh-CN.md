@@ -12,7 +12,7 @@ curl -fsSL https://raw.githubusercontent.com/ifloppy/chat-with-cli/main/install.
 
 运行安装器最后给出的启动命令（通常为 `cwc`，不在 PATH 时会给出完整路径）。
 在 Dashboard 按 **Enter** 配置工作站；保存后再按 **Enter** 登录并启动后台 Agent。
-若浏览器未自动打开，按 `m` 可改为手动登录并启动。已有 Agent 运行时，Enter 只打开日志。
+若浏览器未自动打开，按 `m` 可改为手动登录并启动。托管 Agent 运行时，同一按钮变为停止，按 **Enter** 后用 `y` 确认。按 `l` 看日志。前台连接与没有托管句柄的 Termux 会话只能查看，不代为停止。
 按 `o` 直接修改设置，`q` 只退出界面，不会断开 Agent。
 
 旧命令 `chat-with-cli` 继续可用。旧版用户重新运行一次安装脚本即可增加 `cwc`，不必重配设备。

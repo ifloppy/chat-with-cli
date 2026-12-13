@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,36 +22,87 @@ const agentUnit = "chat-with-cli-agent.service"
 type serviceState struct {
 	Installed bool
 	Active    bool
+	Ready     bool // settled and safe to act on; zero value never enables a toggle
+	External  bool
+	Instance  string
 	Label     string
 }
 
-// systemdServiceState distinguishes running units from unmanaged CLI sessions.
-// Querying systemd never starts, replaces, or stops a running Agent.
-func systemdServiceState() serviceState {
-	state := serviceState{Label: "no managed Agent"}
+func managedState(configPath string) serviceState {
 	if nativeAgentBackend {
-		return nativeServiceState()
+		return nativeServiceState(configPath)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "systemctl", "--user", "show", agentUnit, "--property=LoadState,ActiveState", "--no-pager").Output()
+	out, err := exec.CommandContext(ctx, "systemctl", "--user", "show", agentUnit,
+		"--property=LoadState,ActiveState,MainPID,InvocationID", "--no-pager").Output()
 	if err != nil {
-		return state
+		return serviceState{Label: "systemd user status unavailable"}
 	}
-	for _, line := range strings.Split(string(out), "\n") {
-		if line == "LoadState=loaded" {
-			state.Installed = true
+	return systemdState(string(out), configPath)
+}
+
+func systemdState(output, configPath string) serviceState {
+	fields := map[string]string{}
+	for _, line := range strings.Split(output, "\n") {
+		if key, value, ok := strings.Cut(line, "="); ok {
+			fields[key] = value
 		}
-		if line == "ActiveState=active" {
-			state.Active = true
+	}
+	s := serviceState{Installed: fields["LoadState"] == "loaded", Label: "systemd user status unavailable"}
+	if !s.Installed {
+		if fields["LoadState"] == "not-found" && fields["ActiveState"] == "inactive" {
+			s.Ready, s.Label = true, "Agent not running"
 		}
+		return s
 	}
-	if state.Active {
-		state.Label = "running (systemd user; Relay link unverified)"
-	} else if state.Installed {
-		state.Label = "systemd user unit installed but stopped"
+	switch fields["ActiveState"] {
+	case "active":
+		s.Active = true
+		pid, err := strconv.Atoi(fields["MainPID"])
+		id := fields["InvocationID"]
+		if err != nil || pid <= 0 || id == "" || !managedProcessMatches(pid, configPath) {
+			s.Label = "running (different or unverified user service)"
+			return s
+		}
+		s.Ready, s.Instance = true, id+":"+fields["MainPID"]
+		s.Label = "running (systemd user; Relay link unverified)"
+	case "inactive", "failed":
+		s.Ready, s.Label = true, "systemd user unit stopped"
+	case "activating", "reloading", "refreshing":
+		s.Label = "systemd user service starting or reloading"
+	case "deactivating":
+		s.Label = "systemd user service stopping"
 	}
-	return state
+	return s
+}
+
+// Never stop a process discovered by scanning the host. A confirmed stop is
+// bound to the same manager instance and workstation the user just saw.
+func stopManagedAgent(configPath, instance string) error {
+	if instance == "" {
+		return errors.New("no managed Agent selected")
+	}
+	if nativeAgentBackend {
+		return stopNativeAgent(configPath, instance)
+	}
+	state := managedState(configPath)
+	if !state.Ready || !state.Active || state.Instance != instance {
+		return errors.New("Agent changed or unavailable; refresh before retrying")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	if err := exec.CommandContext(ctx, "systemctl", "--user", "stop", agentUnit).Run(); err != nil {
+		if ctx.Err() != nil {
+			return errors.New("stop timed out; refresh Agent status")
+		}
+		return fmt.Errorf("could not stop user service: %w", err)
+	}
+	state = managedState(configPath)
+	if !state.Ready || state.Active {
+		return errors.New("could not verify stop; check service status")
+	}
+	return nil
 }
 
 // startManagedAgent uses the existing user unit, or launches an ephemeral
@@ -69,9 +121,12 @@ func startManagedAgent(binary, configPath string) error {
 	if nativeAgentBackend {
 		return startNativeAgent(binary, configPath)
 	}
-	state := systemdServiceState()
-	if state.Active {
-		return errors.New("Agent user service is already running")
+	state := managedState(configPath)
+	if !state.Ready {
+		return errors.New("Agent service not ready; refresh before retrying")
+	}
+	if state.Active || otherAgentProcessPresent() {
+		return errors.New("a local Agent is already running")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
