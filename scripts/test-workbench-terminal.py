@@ -28,18 +28,27 @@ with sync_playwright() as pw:
             return page
 
         guest, owner = session("GUEST"), session("OWNER")
-        line = guest.get_by_role("textbox", name="Command")
-        screen = guest.locator("#screen")
+        errors = []
+        guest.on("pageerror", lambda exc: errors.append(str(exc)))
+        guest.add_init_script("""window.violations = [];
+            document.addEventListener('securitypolicyviolation', event =>
+              window.violations.push(event.effectiveDirective + ":" + event.blockedURI));""")
+        line = guest.get_by_role("textbox", name="Terminal input")
+        screen = guest.locator("#screen .xterm-rows")
+        keyboard = guest.keyboard
 
         def start():
             guest.get_by_role("button", name="Open Terminal").click()
             expect(guest.locator("#state")).to_have_text("Connected")
-            expect(screen).to_contain_text("cwc$ ")
+            expect(screen).to_contain_text("cwc$")
+            expect(line).to_be_focused()
+            assert not errors, errors
+            assert not guest.evaluate("window.violations"), guest.evaluate("window.violations")
 
         def send(command):
-            line.fill(command)
-            line.press("Enter")
-            expect(line).to_have_value("")
+            expect(line).to_be_focused()
+            keyboard.type(command)
+            keyboard.press("Enter")
 
         start()
         # Visiting the account and opening the workbench in another tab must
@@ -53,12 +62,66 @@ with sync_playwright() as pw:
         other_tab.close()
         send("printf '%s%s\\n' browser -reply")
         expect(screen).to_contain_text("browser-reply")
-        send("echo proof > test-marker; cat test-marker")
-        expect(screen).to_contain_text("\nproof\n")
+        # A visible partial command and a completed filename before Return
+        # prove that the keys reached the PTY, not a local line editor.
+        send("echo pr''oof > test-marker")
+        keyboard.type("cat test-mar")
+        expect(screen).to_contain_text("cat test-mar")
+        keyboard.press("Tab")
+        expect(screen).to_contain_text("cat test-marker")
+        keyboard.press("Enter")
+        expect(screen).to_contain_text("proof")
+        keyboard.press("ArrowUp")
+        expect(screen.get_by_text("cat test-marker", exact=False)).to_have_count(2)
+        keyboard.press("Control+u")
+        keyboard.type("echo fnal")
+        for _ in range(3):
+            keyboard.press("ArrowLeft")
+        keyboard.press("i")
+        keyboard.press("Enter")
+        expect(screen).to_contain_text("final")
+        send(r"printf '\033[31m%s%s\033[0m\n' red -text")
+        expect(screen.locator(".xterm-fg-1")).to_contain_text("red-text")
+        send("sleep 30")
+        expect(screen).to_contain_text("sleep 30")
+        keyboard.press("Control+c")
+        send("echo keyboard'-'interrupt")
+        expect(screen).to_contain_text("keyboard-interrupt")
+        # Explicit DEC alternate-buffer round trip, independent of the installed
+        # editor's terminfo configuration. The existing screen must be restored.
+        send(r"printf '\033[?1049h\033[H%s%s' alt -screen; read -rsn1; printf '\033[?1049l'")
+        expect(screen).to_contain_text("alt-screen")
+        expect(screen).not_to_contain_text("keyboard-interrupt")
+        keyboard.press("x")
+        expect(screen).to_contain_text("keyboard-interrupt")
+        expect(screen).not_to_contain_text("alt-screen")
+        if os.environ.get("CWC_TEST_VIM") == "1":
+            send("TERM=xterm-256color vim -Nu NONE -n -i NONE --noplugin note.txt")
+            expect(screen).not_to_contain_text("keyboard-interrupt")
+            keyboard.press("i")
+            keyboard.type("editor-save")
+            expect(screen).to_contain_text("editor-save")
+            keyboard.press("Escape")
+            keyboard.type(":wq")
+            keyboard.press("Enter")
+            expect(screen).to_contain_text("cwc$")
+            expect(screen).not_to_contain_text("editor-save")
+            send("cat note.txt")
+            expect(screen).to_contain_text("editor-save")
+            print("Chromium: Vim in a disposable, isolated test-only PTY saved and exited.")
+        assert not errors, errors
+        assert not guest.evaluate("window.violations"), guest.evaluate("window.violations")
+        # Terminal text must not produce clickable links, change the page
+        # title or bypass CSP. No navigation or clipboard access is requested.
+        send(r"printf '\033]2;ignored\007\033]8;;https://example.invalid\007%s%s\033]8;;\007\n' plain -label")
+        expect(screen).to_contain_text("plain-label")
+        expect(guest.locator("#screen a")).to_have_count(0)
+        assert guest.title() == "Isolated terminal · CWC"
         old_size = guest.locator("#size").inner_text()
-        guest.set_viewport_size({"width": 580, "height": 720})
+        guest.set_viewport_size({"width": 390, "height": 844})
         expect(guest.locator("#size")).not_to_have_text(old_size)
         cols, rows = guest.locator("#size").inner_text().split(" × ")
+        assert guest.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         send("stty size")
         expect(screen).to_contain_text(rows + " " + cols)
         send("sleep 30")
@@ -76,9 +139,12 @@ with sync_playwright() as pw:
         send("sleep 30 &")
         owner.get_by_role("button", name="Revoke workbench access").click()
         expect(guest.locator("#state")).to_contain_text("Session ended")
-        expect(line).to_be_disabled()
+        expect(line).to_have_count(0)
+        expect(guest.locator("#stop")).to_be_disabled()
+        assert not errors, errors
+        assert not guest.evaluate("window.violations"), guest.evaluate("window.violations")
         assert guest.goto(url).ok
         expect(guest.get_by_role("button", name="Open Terminal")).to_have_count(0)
-        print("Chromium: real guest PTY, account and workbench tabs, output, resize, interrupt, stop, fresh scratch and owner revocation passed.")
+        print("Chromium: real guest PTY, account and workbench tabs, Tab, history, arrows, VT color, Ctrl+C, resize, interrupt, stop, fresh scratch and owner revocation passed.")
     finally:
         browser.close()

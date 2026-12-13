@@ -2,6 +2,7 @@ package oauthserver
 
 import (
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"html/template"
 	"net/http"
@@ -13,6 +14,12 @@ import (
 
 const terminalPrefix = "/account/workbench/terminal/"
 
+//go:embed assets/terminal-vendor.js
+var terminalEmulator []byte
+
+//go:embed assets/terminal-vendor.css
+var terminalEmulatorStyle []byte
+
 //go:embed workbench_terminal.js
 var terminalClient []byte
 
@@ -23,16 +30,17 @@ func (p *workbenchPilot) registerTerminalRoutes(mux *http.ServeMux) {
 	if p.broker == nil || p.available&workbenchTerminal == 0 {
 		return
 	}
-	mux.HandleFunc("GET "+terminalPrefix+"app.js", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(terminalClient)
-	})
-	mux.HandleFunc("GET "+terminalPrefix+"app.css", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/css; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(terminalStyle)
-	})
+	asset := func(name, mime string, content []byte) {
+		mux.HandleFunc("GET "+terminalPrefix+name, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", mime+"; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache")
+			_, _ = w.Write(content)
+		})
+	}
+	asset("vt.js", "text/javascript", terminalEmulator)
+	asset("vt.css", "text/css", terminalEmulatorStyle)
+	asset("app.js", "text/javascript", terminalClient)
+	asset("app.css", "text/css", terminalStyle)
 	for _, op := range []string{"open", "read", "write", "resize", "stop"} {
 		mux.HandleFunc("POST "+terminalPrefix+op, func(w http.ResponseWriter, r *http.Request) {
 			p.terminalAction(w, r, op)
@@ -42,7 +50,13 @@ func (p *workbenchPilot) registerTerminalRoutes(mux *http.ServeMux) {
 
 func (p *workbenchPilot) terminalAction(w http.ResponseWriter, r *http.Request, op string) {
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
+	// xterm 6.0.0 creates one fixed scrollbar stylesheet outside its
+	// documentOverride. Permit only that exact stylesheet and the preceding
+	// empty element before textContent is populated. Never allow unsafe-inline.
+	const empty = "'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='"
+	const scrollbar = "'sha256-hW4l9tClKU3dD9Mdgc1duaeMvKLN4Glw+NR24fzZPy4='"
+	nonce := randomToken(24)
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'self' "+empty+" "+scrollbar+" 'nonce-"+nonce+"'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if !p.access.server.allowRate(r, "terminal-"+op, 480, time.Minute) {
@@ -60,7 +74,7 @@ func (p *workbenchPilot) terminalAction(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 		switch key {
-		case "csrf_token", "route", "grant_id", "session", "data", "cols", "rows":
+		case "csrf_token", "route", "grant_id", "session", "data", "bytes", "cols", "rows":
 		default:
 			http.Error(w, "invalid terminal field", 400)
 			return
@@ -73,6 +87,16 @@ func (p *workbenchPilot) terminalAction(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	req := workbenchterm.Request{Operation: op, ID: val("session"), Data: []byte(val("data"))}
+	// Preserve control bytes and non-UTF8 input. Legacy text writes are
+	// accepted, but combining both encodings is ambiguous and forbidden.
+	if r.PostForm.Has("bytes") {
+		input, err := base64.RawURLEncoding.Strict().DecodeString(val("bytes"))
+		if op != "write" || r.PostForm.Has("data") || err != nil {
+			http.Error(w, "invalid terminal bytes", http.StatusBadRequest)
+			return
+		}
+		req.Data = input
+	}
 	if op == "resize" {
 		cols, err1 := strconv.ParseUint(val("cols"), 10, 16)
 		rows, err2 := strconv.ParseUint(val("rows"), 10, 16)
@@ -96,7 +120,7 @@ func (p *workbenchPilot) terminalAction(w http.ResponseWriter, r *http.Request, 
 	}
 	if op == "open" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_ = terminalTemplate.Execute(w, struct{ CSRF, Route, Grant, Session string }{val("csrf_token"), permit.grant.route, permit.grant.id, reply.ID})
+		_ = terminalTemplate.Execute(w, struct{ Nonce, CSRF, Route, Grant, Session string }{nonce, val("csrf_token"), permit.grant.route, permit.grant.id, reply.ID})
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -105,17 +129,21 @@ func (p *workbenchPilot) terminalAction(w http.ResponseWriter, r *http.Request, 
 
 var terminalTemplate = template.Must(template.New("terminal").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Isolated terminal · CWC</title><link rel="stylesheet" href="/account/workbench/terminal/app.css">
-<script defer src="/account/workbench/terminal/app.js"></script></head>
+<title>Isolated terminal · CWC</title>
+<link rel="stylesheet" href="/account/workbench/terminal/vt.css">
+<link rel="stylesheet" href="/account/workbench/terminal/app.css">
+<script nonce="{{.Nonce}}" defer src="/account/workbench/terminal/vt.js"></script>
+<script nonce="{{.Nonce}}" defer src="/account/workbench/terminal/app.js"></script></head>
 <body><main><header><a href="/account/workbench">← Workbench</a><span id="state" role="status">Connecting…</span></header>
-<h1>Isolated terminal</h1>
-<p>Temporary Linux workspace. No host files or network. Input and output pass through the Relay. Do not enter secrets.</p>
-<div id="session" data-csrf="{{.CSRF}}" data-route="{{.Route}}" data-grant="{{.Grant}}" data-id="{{.Session}}">
-<div class="bar"><span>/work · scratch</span><output id="size">80 × 24</output></div>
-<pre id="screen" aria-label="Terminal output" tabindex="0"></pre>
-<div class="controls"><input id="line" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Command" placeholder="Type a command and press Enter" maxlength="2048" disabled><button id="send" disabled>Send</button></div>
-</div>
-<footer><button id="interrupt" disabled>Ctrl+C</button><button id="stop" disabled>Stop terminal</button></footer>
-<p>Line mode. Resizes with this window. Closing the page ends the session and removes its files.</p>
+<section id="session" data-csrf="{{.CSRF}}" data-route="{{.Route}}" data-grant="{{.Grant}}" data-id="{{.Session}}">
+<div class="bar"><h1>Isolated terminal</h1><span>/work · scratch</span><output id="size">80 × 24</output></div>
+<div class="viewport"><div id="screen" aria-label="Interactive terminal"></div></div>
+<footer><div class="keys" role="group" aria-label="Terminal keys">
+<button id="escape" disabled>Esc</button><button id="tab" disabled>Tab</button>
+<button id="left" aria-label="Left" disabled>←</button><button id="up" aria-label="Up" disabled>↑</button>
+<button id="down" aria-label="Down" disabled>↓</button><button id="right" aria-label="Right" disabled>→</button>
+<button id="interrupt" disabled>Ctrl+C</button></div><button id="stop" disabled>Stop terminal</button></footer>
+</section>
+<p>No network or host files. Closing the page discards this workspace. The Relay can see your session. Do not enter secrets.</p>
 <noscript>Terminal input requires JavaScript. The session will close automatically.</noscript>
 </main></body></html>`))

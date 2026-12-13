@@ -3,10 +3,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild src/material-web.js --bundle --minify --format=iife --legal-comments=inline --outfile=../internal/oauthserver/assets/material-web.js"
+    "build": "npm run build:material && npm run build:terminal",
+    "build:material": "esbuild src/material-web.js --bundle --minify --format=iife --legal-comments=inline --outfile=../internal/oauthserver/assets/material-web.js",
+    "build:terminal": "esbuild src/terminal-vendor.js --bundle --minify --format=iife --global-name=CwcVT --legal-comments=inline --outfile=../internal/oauthserver/assets/terminal-vendor.js"
   },
   "dependencies": {
-    "@material/web": "2.5.0"
+    "@material/web": "2.5.0",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0"
   },
   "devDependencies": {
     "esbuild": "0.28.2"

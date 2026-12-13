@@ -83,9 +83,19 @@ func TestWorkbenchTerminalRequestBoundary(t *testing.T) {
 			t.Fatalf("scope boundary: %d", got)
 		}
 	}
-	for _, fields := range []map[string]string{{"command": "test"}, {"cwd": "/"}, {"session": "external-task"}, {"host": "example.test"}} {
+	for _, fields := range []map[string]string{{"command": "test"}, {"cwd": "/"}, {"session": "external-task"}, {"host": "example.test"}, {"bytes": "YQ"}} {
 		if got := action(f.guestPost, "open", fields); got != 400 {
 			t.Fatalf("forbidden request parameters: %d", got)
+		}
+	}
+	for _, fields := range []map[string]string{
+		{"session": "id", "bytes": "not+base64"},
+		{"session": "id", "bytes": "YQ", "data": "a"},
+		{"session": "id", "bytes": "YQ", "data": ""},
+		{"session": "id", "bytes": strings.Repeat("YWFh", 2731)},
+	} {
+		if got := action(f.guestPost, "write", fields); got != http.StatusBadRequest {
+			t.Fatalf("malformed or ambiguous terminal input: %d", got)
 		}
 	}
 	if got := action(f.guestPost, "open", nil); got != 409 {
