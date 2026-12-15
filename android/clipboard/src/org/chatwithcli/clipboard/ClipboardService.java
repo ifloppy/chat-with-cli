@@ -8,6 +8,7 @@ import android.app.Service;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.Context;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.Handler;
@@ -36,6 +37,25 @@ public final class ClipboardService extends Service {
     private static final String CHANNEL = "cwc_clipboard";
     static final String STOP = "org.chatwithcli.clipboard.STOP";
     private static final int TIMEOUT = 90000;
+    static volatile String status = "当前：未开启接收";
+    // Invalidate queued writes immediately, even before Android schedules
+    // onDestroy. The service and Activity run in this same application.
+    private static volatile long generation;
+    private long ticket;
+
+    static Intent armIntent(Context context) {
+        return new Intent(context, ClipboardService.class).putExtra("generation", generation);
+    }
+
+    static void cancel(Context context) {
+        generation++;
+        status = "当前：已取消";
+        context.stopService(new Intent(context, ClipboardService.class));
+    }
+
+    private boolean live() {
+        return armed && ticket == generation && SystemClock.elapsedRealtime() < expires;
+    }
     private static final int LIMIT = 65536;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean started;
@@ -45,13 +65,16 @@ public final class ClipboardService extends Service {
     private volatile long expires;
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent == null || STOP.equals(intent.getAction())) {
+        if (intent == null || STOP.equals(intent.getAction()) || intent.getLongExtra("generation", -1) != generation) {
+            status = "当前：已取消";
             disarm();
             stopSelf();
             return START_NOT_STICKY;
         }
         if (started) return START_NOT_STICKY;
         started = true;
+        ticket = generation;
+        status = "正在准备本机接收…";
         NotificationManager notices = getSystemService(NotificationManager.class);
         notices.createNotificationChannel(new NotificationChannel(CHANNEL, "CWC 剪贴板", NotificationManager.IMPORTANCE_LOW));
         PendingIntent stop = PendingIntent.getService(this, 0,
@@ -69,7 +92,11 @@ public final class ClipboardService extends Service {
         }
         expires = SystemClock.elapsedRealtime() + TIMEOUT;
         armed = true;
-        ui.postDelayed(this::stopSelf, TIMEOUT);
+        ui.postDelayed(() -> {
+            if (armed && ticket == generation) status = "接收已超时。";
+            disarm();
+            stopSelf();
+        }, TIMEOUT);
         new Thread(this::receive, "cwc-clipboard-local").start();
         return START_NOT_STICKY;
     }
@@ -81,7 +108,9 @@ public final class ClipboardService extends Service {
                 listener = server;
                 if (!armed) return;
                 server.bind(new InetSocketAddress(InetAddress.getByAddress(new byte[] {127,0,0,1}), 38143), 2);
-                for (int attempts = 0; armed && attempts < 12; attempts++) {
+                if (!live()) return;
+                status = "等待已配对的 Agent 写入一次，最多 90 秒。";
+                for (int attempts = 0; live() && attempts < 12; attempts++) {
                     int remaining = (int) (expires - SystemClock.elapsedRealtime());
                     if (remaining <= 0) break;
                     server.setSoTimeout(remaining);
@@ -100,8 +129,11 @@ public final class ClipboardService extends Service {
                 Arrays.fill(pair.secret, (byte) 0);
             }
         } catch (Exception ignored) {
-            // The desktop caller gets a generic offline/authorization error.
+            if (live()) status = "无法启动接收，请检查本机端口和系统限制。";
         } finally {
+            if (armed && ticket == generation && status.startsWith("等待")) {
+                status = "接收已结束，未确认写入。";
+            }
             stopSelf();
         }
     }
@@ -137,7 +169,7 @@ public final class ClipboardService extends Service {
         AtomicBoolean accepted = new AtomicBoolean(false);
         ui.post(() -> {
             try {
-                if (!armed || SystemClock.elapsedRealtime() >= expires) return;
+                if (!live()) return;
                 armed = false;
                 ClipboardManager clipboard = getSystemService(ClipboardManager.class);
                 ClipData clip = ClipData.newPlainText("CWC", text);
@@ -149,8 +181,9 @@ public final class ClipboardService extends Service {
                 // Public, write-only API. Do not query or verify old/new content.
                 clipboard.setPrimaryClip(clip);
                 accepted.set(true);
+                status = "已请求系统写入。请到目标应用手动粘贴确认。";
             } catch (RuntimeException ignored) {
-                // AppOps / managed restrictions can reject the write.
+                status = "系统拒绝了写入，请检查设备策略。";
             } finally {
                 finished.countDown();
             }

@@ -261,7 +261,7 @@ type Server struct {
 	redeemedRewards                 map[string]int64
 	usageFile                       string
 	usageDirty                      bool
-	usageGates                      map[string]*sync.Mutex
+	usageReservations               map[string]usageReservations
 	usageStop                       chan struct{}
 	usageDone                       chan struct{}
 	closeOnce                       sync.Once
@@ -638,7 +638,7 @@ func New(cfg Config) (*Server, error) {
 		devices: make(map[string]string), deviceShares: make(map[string]deviceShare), deviceControls: make(map[string]*deviceControlState), disabledDevices: make(map[string]bool), retiredDevices: make(map[string]bool), deviceRecords: make(map[string]DeviceRecord), sessions: make(map[string]sessionRecord), ephemeralSessions: make(map[string]struct{}), invites: make(map[string]inviteRecord), usage: make(map[string]usageRecord), activationCodes: make(map[string]activationCodeRecord), redeemedRewards: make(map[string]int64), passwordSlots: make(chan struct{}, 4),
 		stateFile:           filepath.Join(cfg.StateDir, "oauth-state.json"),
 		usageFile:           filepath.Join(cfg.StateDir, "usage-state.json"),
-		usageGates:          make(map[string]*sync.Mutex),
+		usageReservations:   make(map[string]usageReservations),
 		usageStop:           make(chan struct{}),
 		usageDone:           make(chan struct{}),
 		registrationEnabled: mode == ModePublic && !cfg.RegistrationDisabled,
@@ -3179,7 +3179,8 @@ func (s *Server) ProtectScopedResource(requiredScope string, next http.Handler) 
 			var userID string
 			var usage usageRecord
 			usageEnabled, usageAuthorized := false, true
-			var releaseUsageGate func()
+			var settleUsage func(int64)
+			var reservation int64
 			var billingRoute string
 			var preReadBytes int64
 			if requiredScope == "agent:connect" {
@@ -3196,9 +3197,14 @@ func (s *Server) ProtectScopedResource(requiredScope string, next http.Handler) 
 						return
 					}
 				}
-				userID, usage, usageEnabled, usageAuthorized, releaseUsageGate = s.acquireUsageRequest(credentialHash, resource, requiredScope, billingRoute)
-				if releaseUsageGate != nil {
-					defer releaseUsageGate()
+				reservation = max(int64(1), preReadBytes, r.ContentLength)
+				var busy bool
+				userID, usage, usageEnabled, usageAuthorized, settleUsage, busy = s.acquireUsageRequest(credentialHash, resource, requiredScope, billingRoute, reservation)
+				if busy {
+					w.Header().Set("Cache-Control", "no-store")
+					w.Header().Set("Retry-After", "1")
+					http.Error(w, "Relay traffic temporarily reserved by active requests; retry shortly", http.StatusTooManyRequests)
+					return
 				}
 			}
 			if !usageAuthorized {
@@ -3222,7 +3228,7 @@ func (s *Server) ProtectScopedResource(requiredScope string, next http.Handler) 
 				if pinned != "" {
 					billingRoute = pinned
 				}
-				authorizedContext = context.WithValue(authorizedContext, usageTargetKey{}, usageTarget{route: billingRoute, payer: userID})
+				authorizedContext = context.WithValue(authorizedContext, usageTargetKey{}, usageTarget{route: billingRoute, payer: userID, reservation: reservation})
 			}
 			ctx, cancel := context.WithCancel(authzctx.WithChecker(authorizedContext, checker))
 			defer cancel()
@@ -3255,12 +3261,20 @@ func (s *Server) ProtectScopedResource(requiredScope string, next http.Handler) 
 				r.Body = requestBody
 			}
 			meteredWriter := &usageResponseWriter{ResponseWriter: w}
+			// Complete once, including cancellations, failed responses and panics.
+			defer func() {
+				var requestBytes int64
+				if requestBody != nil {
+					requestBytes = requestBody.bytes
+				}
+				used := max(requestBytes, preReadBytes) + meteredWriter.bytes
+				if settleUsage != nil {
+					settleUsage(used)
+				} else {
+					s.recordUsageBytes(userID, used)
+				}
+			}()
 			next.ServeHTTP(meteredWriter, r.WithContext(ctx))
-			var requestBytes int64
-			if requestBody != nil {
-				requestBytes = requestBody.bytes
-			}
-			s.recordUsageBytes(userID, max(requestBytes, preReadBytes)+meteredWriter.bytes)
 			return
 		}
 		resourceURL, _ := url.Parse(resource)

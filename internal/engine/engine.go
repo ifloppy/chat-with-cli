@@ -19,12 +19,13 @@ import (
 )
 
 type Engine struct {
-	cfg       Config
-	roots     []string
-	protected []string
-	tasks     *TaskManager
-	audit     *auditLog
-	gateway   *mcpgateway.Manager
+	operations operationLocks
+	cfg        Config
+	roots      []string
+	protected  []string
+	tasks      *TaskManager
+	audit      *auditLog
+	gateway    *mcpgateway.Manager
 
 	// Independent of task history: an optional device-local terminal must
 	// also be torn down synchronously when its authorizing connection ends.
@@ -530,6 +531,13 @@ func (e *Engine) Invoke(ctx context.Context, method string, raw json.RawMessage)
 	}
 	if len(raw) > maxEngineArgsBytes {
 		return nil, errors.New("request arguments are too large")
+	}
+	release, err := e.claimMutation(method, raw)
+	if err != nil {
+		return nil, err
+	}
+	if release != nil {
+		defer release()
 	}
 	return e.invoke(callCtx, method, raw)
 }

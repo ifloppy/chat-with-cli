@@ -11,10 +11,13 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/ifloppy/chat-with-cli/internal/securefile"
 )
 
 const androidClipboardLimit = 64 << 10
@@ -35,9 +38,42 @@ func clipboardPair(value string) ([32]byte, [32]byte, bool) {
 	return fingerprint, secret, err1 == nil && err2 == nil
 }
 
+// Read from protected Agent state, never from a command line or a process
+// environment inherited by child processes. Re-read on each call for unpair.
+const ClipboardPairFile = "android-clipboard.pair"
+
+func ValidClipboardPair(value string) bool {
+	_, _, ok := clipboardPair(value)
+	return ok
+}
+
+func (e *Engine) loadClipboardPair() ([32]byte, [32]byte, bool) {
+	var empty [32]byte
+	if e.cfg.StateDir == "" {
+		return empty, empty, false
+	}
+	f, err := securefile.Open(filepath.Join(e.cfg.StateDir, ClipboardPairFile), os.O_RDONLY, 0, "clipboard pairing")
+	if err != nil {
+		return empty, empty, false
+	}
+	defer f.Close()
+	if securefile.CheckPrivateFile(f) != nil {
+		return empty, empty, false
+	}
+	b, err := io.ReadAll(io.LimitReader(f, 131))
+	if err != nil || len(b) > 130 {
+		return empty, empty, false
+	}
+	defer clear(b)
+	return clipboardPair(strings.TrimSuffix(string(b), "\n"))
+}
+
 func (e *Engine) AndroidClipboardAvailable() bool {
-	_, _, paired := clipboardPair(os.Getenv("CWC_ANDROID_CLIPBOARD_PAIR"))
-	return runtime.GOOS == "android" && e.cfg.AllowComputerControl && paired
+	if runtime.GOOS != "android" || !e.cfg.AllowComputerControl {
+		return false
+	}
+	_, _, paired := e.loadClipboardPair()
+	return paired
 }
 
 func (e *Engine) AndroidClipboardSet(ctx context.Context, in AndroidClipboardInput) error {
@@ -47,7 +83,7 @@ func (e *Engine) AndroidClipboardSet(ctx context.Context, in AndroidClipboardInp
 	if !e.cfg.AllowComputerControl {
 		return errors.New("Android computer control is disabled")
 	}
-	fp, token, ok := clipboardPair(os.Getenv("CWC_ANDROID_CLIPBOARD_PAIR"))
+	fp, token, ok := e.loadClipboardPair()
 	if !ok {
 		return errors.New("pair the CWC Clipboard app with the Termux Agent first")
 	}

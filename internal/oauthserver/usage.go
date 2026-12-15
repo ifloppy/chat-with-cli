@@ -19,7 +19,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/ifloppy/chat-with-cli/internal/securefile"
@@ -384,8 +383,9 @@ func (s *Server) usageForCredential(credentialHash, resource, requiredScope stri
 // request. A route is resolved using the authenticated account, never by
 // trusting a user-supplied payer or owner name.
 type usageTarget struct {
-	route string
-	payer string
+	route       string
+	payer       string
+	reservation int64
 }
 type usageTargetKey struct{}
 
@@ -400,12 +400,12 @@ func (s *Server) resolveUsageTarget(w http.ResponseWriter, r *http.Request, reso
 	if !ok {
 		return "", 0, errors.New("invalid resource")
 	}
-	if route != "" || r.Method != http.MethodPost || r.Body == nil {
+	if r.Method != http.MethodPost || r.Body == nil || (route != "" && r.ContentLength >= 0) {
 		return route, 0, nil
 	}
 	// Account MCP uses stateless JSON-RPC, one message per HTTP request.
 	// Read at most the existing 8 MiB request limit and restore the body for the
-	// SDK. This lets billing choose the owner's gate before forwarding anything.
+	// SDK. Resolve the owner and also bound unknown-length pinned POSTs.
 	body := http.MaxBytesReader(w, r.Body, 8<<20)
 	data, err := io.ReadAll(body)
 	_ = body.Close()
@@ -413,6 +413,9 @@ func (s *Server) resolveUsageTarget(w http.ResponseWriter, r *http.Request, reso
 		return "", 0, err
 	}
 	r.Body = io.NopCloser(bytes.NewReader(data))
+	if route != "" {
+		return route, int64(len(data)), nil
+	}
 	var call struct {
 		Method string `json:"method"`
 		Params struct {
@@ -455,41 +458,53 @@ func (s *Server) usagePayerLocked(credentialHash, resource, requiredScope, route
 	return owner, owner != "" && s.activeUserLocked(owner)
 }
 
-func (s *Server) acquireUsageRequest(credentialHash, resource, requiredScope, route string) (string, usageRecord, bool, bool, func()) {
+// Keep separate temporary, per-payer reservations under Server.mu. Never
+// hold a mutex while an HTTP handler or device RPC runs. Unknown response
+// sizes are charged at completion, not estimated as billable bytes.
+type usageReservations struct {
+	bytes  int64
+	active int
+}
+
+const maxMeteredInflight = 32
+
+func (s *Server) acquireUsageRequest(credentialHash, resource, requiredScope, route string, size int64) (string, usageRecord, bool, bool, func(int64), bool) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	payer, ok := s.usagePayerLocked(credentialHash, resource, requiredScope, route)
 	if !ok {
-		s.mu.Unlock()
-		return "", usageRecord{}, false, false, nil
+		return "", usageRecord{}, false, false, nil, false
 	}
 	if !s.usageMeteringEnabled {
-		s.mu.Unlock()
-		return payer, usageRecord{}, false, true, nil
-	}
-	gate := s.usageGates[payer]
-	if gate == nil {
-		gate = &sync.Mutex{}
-		s.usageGates[payer] = gate
-	}
-	s.mu.Unlock()
-
-	// Do not wait on a gate while holding Server.mu.
-	gate.Lock()
-	s.mu.Lock()
-	actual, ok := s.usagePayerLocked(credentialHash, resource, requiredScope, route)
-	if !ok || actual != payer {
-		s.mu.Unlock()
-		gate.Unlock()
-		return "", usageRecord{}, false, false, nil
-	}
-	if !s.usageMeteringEnabled {
-		s.mu.Unlock()
-		gate.Unlock()
-		return payer, usageRecord{}, false, true, nil
+		return payer, usageRecord{}, false, true, nil, false
 	}
 	record := s.ensureUsageRecordLocked(payer)
-	s.mu.Unlock()
-	return payer, record, true, true, gate.Unlock
+	remaining := usageRemaining(record)
+	if remaining <= 0 || size > remaining {
+		return payer, record, true, true, nil, false
+	}
+	held := s.usageReservations[payer]
+	// Do not admit two requests against the same final bytes. A temporary
+	// hold is not a permanent quota failure; return 429 instead of 402.
+	if held.active >= maxMeteredInflight || size > remaining-held.bytes {
+		return payer, record, true, true, nil, true
+	}
+	held.bytes += size
+	held.active++
+	s.usageReservations[payer] = held
+	return payer, record, true, true, func(actual int64) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		held := s.usageReservations[payer]
+		if held.active <= 1 {
+			delete(s.usageReservations, payer)
+		} else {
+			held.bytes -= size
+			held.active--
+			s.usageReservations[payer] = held
+		}
+		s.recordUsageBytesLocked(payer, actual)
+	}, false
 }
 
 // Require the broker route to agree with the route authenticated for HTTP
@@ -504,7 +519,8 @@ func (s *Server) deviceCallQuotaAllowedLocked(ctx context.Context, route string)
 	if !ok || target.route != route || target.payer != owner || owner == "" {
 		return false
 	}
-	return usageRemaining(s.ensureUsageRecordLocked(owner)) > 0
+	other := max(int64(0), s.usageReservations[owner].bytes-target.reservation)
+	return usageRemaining(s.ensureUsageRecordLocked(owner)) > other
 }
 
 type usageReadCloser struct {

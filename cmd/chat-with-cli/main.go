@@ -82,6 +82,8 @@ func main() {
 			err = runAgentSetup(os.Args[3:])
 		} else if len(os.Args) > 2 && os.Args[2] == "approval" {
 			err = runAgentApproval(os.Args[3:])
+		} else if len(os.Args) > 2 && os.Args[2] == "clipboard" {
+			err = runAgentClipboard(os.Args[3:])
 		} else {
 			err = runAgent(os.Args[2:])
 		}

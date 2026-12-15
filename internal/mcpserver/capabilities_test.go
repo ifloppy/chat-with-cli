@@ -14,6 +14,8 @@ type advertisedCaller struct {
 func (c advertisedCaller) GatewayAvailable() bool       { return c.gateway }
 func (c advertisedCaller) MCPManagementAvailable() bool { return false }
 
+func (c advertisedCaller) AndroidClipboardAvailable() bool { return false }
+
 func TestLegacyToolAdvertisementDoesNotIncludeGateway(t *testing.T) {
 	for _, tc := range []struct {
 		gateway bool
@@ -38,7 +40,7 @@ func TestLegacyToolAdvertisementDoesNotIncludeGateway(t *testing.T) {
 			t.Errorf("gateway=%v tool count %d wanted %d", tc.gateway, len(result.Tools), tc.want)
 		}
 		for _, tool := range result.Tools {
-			if tool.Name == "mcp_server_manage" || (tool.Name == "mcp_tool_call" && !tc.gateway) {
+			if tool.Name == "computer_clipboard_set" || tool.Name == "mcp_server_manage" || (tool.Name == "mcp_tool_call" && !tc.gateway) {
 				t.Error("legacy device advertises unsupported gateway method")
 			}
 		}

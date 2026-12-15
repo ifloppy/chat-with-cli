@@ -383,7 +383,7 @@ func TestActivationAndRewardRemainSingleUseAfterRestart(t *testing.T) {
 	}
 }
 
-func TestMeteredRequestGateSerializesOnlySameUser(t *testing.T) {
+func TestMeteredRequestsAllowParallelSameAndDifferentUsers(t *testing.T) {
 	s, err := New(Config{PublicURL: "http://127.0.0.1:19318", Password: "usage-gate-test-password-123456", StateDir: t.TempDir(), UsageMeteringEnabled: true, UsageDefaultQuotaBytes: 1 << 20})
 	if err != nil {
 		t.Fatal(err)
@@ -443,15 +443,15 @@ func TestMeteredRequestGateSerializesOnlySameUser(t *testing.T) {
 	second := serve("gate-owner-device", ownerToken)
 	select {
 	case <-entered:
-		t.Fatal("same-user requests executed concurrently")
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("metering blocked a second request from the same user")
 	}
 	release <- struct{}{}
-	<-entered
 	release <- struct{}{}
 	<-first
 	<-second
-	if maxActive.Load() != 1 {
+	if maxActive.Load() != 2 {
 		t.Fatalf("same-user max concurrency=%d", maxActive.Load())
 	}
 

@@ -93,6 +93,17 @@ restart. Counters and activation-code hashes are stored in the private
 Traffic increments are checkpointed in batches and flushed on clean Relay
 shutdown; quota grants and redemptions are persisted synchronously.
 
+Multiple stateless MCP clients can use one connected device under one account.
+Separate long polls do not lock the payer. The Relay reserves request bytes
+atomically, up to 32 metered HTTP requests per payer, and settles actual HTTP
+payloads independently of WebSocket accounting. A temporary reservation
+conflict returns 429 with Retry-After; exhausted quota still returns 402.
+Unknown reply sizes are accounted when requests finish, not pre-billed. As
+with a single large reply, in-flight responses can exceed the remaining quota;
+future calls are blocked. Independent clients do not gain separate desktops,
+accounts or isolated PTYs. Use distinct task IDs. Re-observe the device after
+a conflicting input; re-read a file instead of retrying a stale write.
+
 When both the AdSense publisher client ID and slot are configured, the public
 landing page renders responsive placements. User-facing web pages also verify
 that the AdSense loader itself is reachable. If browser tracking/ad blocking

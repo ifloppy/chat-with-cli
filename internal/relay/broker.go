@@ -125,6 +125,10 @@ func (c RemoteCaller) GatewayAvailable() bool {
 	return c.Broker != nil && c.Broker.DeviceSupportsGateway(c.Device)
 }
 
+func (c RemoteCaller) AndroidClipboardAvailable() bool {
+	return c.Broker != nil && strings.HasPrefix(c.Device, "id/") && c.Broker.DeviceSupportsFeature(c.Device, protocol.FeatureAndroidClipboard)
+}
+
 func (c RemoteCaller) MCPManagementAvailable() bool {
 	return c.Broker != nil && c.Broker.DeviceSupportsFeature(c.Device, "mcp_management_v1")
 }
@@ -245,6 +249,9 @@ func (b *Broker) call(ctx context.Context, device, method string, raw json.RawMe
 	b.authMu.RLock()
 	guard, authenticated := b.callGuard, b.authorizer != nil
 	b.authMu.RUnlock()
+	if method == protocol.MethodAndroidClipboard && (guard == nil || !authenticated || !strings.HasPrefix(device, "id/") || !protocol.ValidDeviceID(strings.TrimPrefix(device, "id/"))) {
+		return nil, errors.New("Android clipboard requires an authenticated owner and enrolled device")
+	}
 	if connectionID != "" && (guard == nil || !authenticated) {
 		return nil, errors.New("workbench requires device authorization")
 	}
@@ -276,7 +283,7 @@ func (b *Broker) call(ctx context.Context, device, method string, raw json.RawMe
 		return nil, err
 	}
 	cancelBatch := func() {
-		if method != "computer_actions" {
+		if method != "computer_actions" && method != protocol.MethodAndroidClipboard {
 			return
 		}
 		p.stateMu.RLock()

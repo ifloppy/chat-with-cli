@@ -208,8 +208,8 @@ func TestToolDescriptorsMeetChatGPTRequirements(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Tools) != 43 {
-		t.Fatalf("tool count=%d want=43", len(listed.Tools))
+	if len(listed.Tools) != 44 {
+		t.Fatalf("tool count=%d want=44", len(listed.Tools))
 	}
 	seen := map[string]bool{}
 	for _, tool := range listed.Tools {
@@ -245,8 +245,8 @@ func TestToolDescriptorsMeetChatGPTRequirements(t *testing.T) {
 
 func TestToolCatalogIsDeterministicAndComplete(t *testing.T) {
 	catalog := ToolCatalog()
-	if len(catalog) != 43 {
-		t.Fatalf("catalog count=%d want=43", len(catalog))
+	if len(catalog) != 44 {
+		t.Fatalf("catalog count=%d want=44", len(catalog))
 	}
 	for i, tool := range catalog {
 		if tool.Name == "" || tool.Title == "" {
@@ -288,8 +288,8 @@ func TestRawStreamableHTTPToolsListAdvertisesAllTools(t *testing.T) {
 		t.Fatalf("tools/list response has no result: %#v", response)
 	}
 	tools, ok := result["tools"].([]any)
-	if !ok || len(tools) != 43 {
-		t.Fatalf("raw tools/list advertised %#v tools, want 43", result["tools"])
+	if !ok || len(tools) != 44 {
+		t.Fatalf("raw tools/list advertised %#v tools, want 44", result["tools"])
 	}
 	for _, raw := range tools {
 		descriptor, ok := raw.(map[string]any)
@@ -351,8 +351,8 @@ func TestAccountEndpointAddsDeviceRoutingWithoutChangingCoreCatalog(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Tools) != 44 {
-		t.Fatalf("account tool count=%d want=44", len(listed.Tools))
+	if len(listed.Tools) != 45 {
+		t.Fatalf("account tool count=%d want=45", len(listed.Tools))
 	}
 	seenDevices := false
 	for _, tool := range listed.Tools {
@@ -378,10 +378,19 @@ func TestAccountEndpointAddsDeviceRoutingWithoutChangingCoreCatalog(t *testing.T
 			t.Fatalf("%s does not advertise optional string device selector: %s", tool.Name, raw)
 		}
 	}
+	sample := "  测试😀\nÉ  "
+	clip, err := clientSession.CallTool(ctx, &mcp.CallToolParams{Name: "computer_clipboard_set", Arguments: map[string]any{"device": "d/1", "text": sample}})
+	if err != nil || clip.IsError {
+		t.Fatalf("clipboard route: %v %v", clip, err)
+	}
+	var body map[string]string
+	if caller.device != "d/1" || caller.method != "computer_clipboard_set" || json.Unmarshal(caller.raw, &body) != nil || len(body) != 1 || body["text"] != sample {
+		t.Fatal("clipboard selector or exact UTF-8 payload was lost")
+	}
 	if !seenDevices {
 		t.Fatal("account endpoint did not advertise devices_list")
 	}
-	if len(ToolCatalog()) != 43 {
+	if len(ToolCatalog()) != 44 {
 		t.Fatalf("core tool catalog changed size: %d", len(ToolCatalog()))
 	}
 

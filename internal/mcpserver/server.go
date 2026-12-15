@@ -157,6 +157,9 @@ func ToolCatalog() []ToolDescriptor {
 
 type LocalCaller struct{ Engine *engine.Engine }
 
+// Clipboard writes require Relay owner authorization, not local stdio.
+func (c LocalCaller) AndroidClipboardAvailable() bool { return false }
+
 func (c LocalCaller) GatewayAvailable() bool { return c.Engine != nil && c.Engine.GatewayAvailable() }
 func (c LocalCaller) MCPManagementAvailable() bool {
 	return c.Engine != nil && c.Engine.MCPManagementAvailable()
@@ -423,8 +426,10 @@ func New(caller Caller) *mcp.Server {
 	addTool[engine.ComputerMoveInput, engine.Ack](server, caller, "computer_move", "Move the pointer to screen coordinates (Windows: pixels relative to the virtual desktop screenshot top-left).")
 	addTool[engine.ComputerClickInput, engine.Ack](server, caller, "computer_click", "Click the current pointer position with left, middle, right, back, or forward button.")
 	addTool[engine.ComputerScrollInput, engine.Ack](server, caller, "computer_scroll", "Scroll horizontally and/or vertically at the current pointer position.")
-	addTool[engine.AndroidClipboardInput, engine.Ack](server, caller, "computer_clipboard_set",
-		"Set the paired Android device clipboard to this Unicode text once. Replaces clipboard contents; does not read or paste. Requires the owner, computer-control permission, and CWC Clipboard app armed locally. OK means Android accepted the API call, not that vendor policy was verified.")
+	if cap, ok := caller.(interface{ AndroidClipboardAvailable() bool }); !ok || cap.AndroidClipboardAvailable() {
+		addTool[engine.AndroidClipboardInput, engine.Ack](server, caller, "computer_clipboard_set",
+			"Set the paired Android device clipboard to this Unicode text once. Replaces clipboard contents; does not read or paste. Requires the owner, computer-control permission, and CWC Clipboard app armed locally. OK means Android accepted the API call, not that vendor policy was verified.")
+	}
 	addTool[engine.ComputerTypeInput, engine.Ack](server, caller, "computer_type", "Type text into the currently focused application.")
 	addTool[engine.ComputerKeyInput, engine.Ack](server, caller, "computer_key", "Send a key chord such as ctrl+shift+p or Return to the focused application.")
 	addTool[engine.StartTaskInput, engine.TaskInfo](server, caller, "task_start",

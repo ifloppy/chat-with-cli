@@ -413,7 +413,7 @@ func (c *Client) serve(parent context.Context, conn *websocket.Conn, socketToken
 			callCtx = workbenchCtx
 		}
 		cleanup := func() {}
-		if request.Method == "computer_actions" {
+		if request.Method == "computer_actions" || request.Method == protocol.MethodAndroidClipboard {
 			var stop context.CancelFunc
 			callCtx, stop = context.WithCancel(ctx)
 			if _, duplicate := batches.LoadOrStore(request.ID, stop); duplicate {
@@ -472,7 +472,7 @@ func (c *Client) sendCapabilities(ctx context.Context, conn *websocket.Conn, pri
 			features = append(features, protocol.OwnerShellMethod)
 		}
 	}
-	if c.Engine.AndroidClipboardAvailable() {
+	if c.clipboardEnrolled() && c.Engine.AndroidClipboardAvailable() {
 		features = append(features, protocol.FeatureAndroidClipboard)
 	}
 	if c.Engine.AndroidComputerUse() {
@@ -497,6 +497,10 @@ func (c *Client) sendCapabilities(ctx context.Context, conn *websocket.Conn, pri
 		return err
 	}
 	return conn.Write(ctx, websocket.MessageText, message)
+}
+
+func (c *Client) clipboardEnrolled() bool {
+	return c.Identity != nil && c.DeviceID == c.Identity.ID() && c.TokenProvider != nil && c.Token == ""
 }
 
 func (c *Client) handle(ctx context.Context, request protocol.Request) protocol.Response {
@@ -529,9 +533,16 @@ func (c *Client) handle(ctx context.Context, request protocol.Request) protocol.
 		c.OnToolCall(ToolCall{Method: request.Method, Args: args})
 	}
 	if c.AuthorizeRequest != nil {
-		if err := c.AuthorizeRequest(ctx, request); err != nil {
+		metadata := request
+		if request.Method == protocol.MethodAndroidClipboard {
+			metadata.Args = nil
+		}
+		if err := c.AuthorizeRequest(ctx, metadata); err != nil {
 			return protocol.Response{ID: request.ID, Error: err.Error()}
 		}
+	}
+	if request.Method == protocol.MethodAndroidClipboard && !c.clipboardEnrolled() {
+		return protocol.Response{ID: request.ID, Error: "Android clipboard requires an enrolled OAuth Agent"}
 	}
 	value, err := c.Engine.Invoke(ctx, request.Method, request.Args)
 	if err != nil {

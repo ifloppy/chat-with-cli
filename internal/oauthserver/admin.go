@@ -1248,7 +1248,7 @@ func (s *Server) applyAdminAction(action, target, value string, current User, r 
 		}
 		s.revokeUserCredentialsLocked(target)
 		delete(s.usage, target)
-		delete(s.usageGates, target)
+		delete(s.usageReservations, target)
 		s.usageDirty = true
 	case "logout-user":
 		if _, exists := s.users[target]; !exists {

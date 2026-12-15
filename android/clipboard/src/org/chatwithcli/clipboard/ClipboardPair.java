@@ -35,7 +35,8 @@ final class ClipboardPair {
         if (!store.containsAlias(ALIAS)) {
             KeyPairGenerator generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore");
             generator.initialize(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
-                .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
+                // Android TLS stacks can supply the already hashed handshake.
+                .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
                 .setKeySize(256).build());
             generator.generateKeyPair();
         }
@@ -54,8 +55,8 @@ final class ClipboardPair {
             (X509Certificate) store.getCertificate(ALIAS), secret);
     }
 
-    static synchronized void forget(Context context) {
-        context.getSharedPreferences("clipboard_pair", Context.MODE_PRIVATE).edit().clear().commit();
+    static synchronized boolean forget(Context context) {
+        return context.getSharedPreferences("clipboard_pair", Context.MODE_PRIVATE).edit().clear().commit();
     }
 
     String code() throws Exception {

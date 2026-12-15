@@ -61,6 +61,46 @@ the desired flags and environment. Existing Termux lifecycle and updater
 commands still apply. Android may suspend or terminate Termux in the background,
 and screen capture depends on the device display and lock state.
 
+## One-shot write-only clipboard
+
+Experimental Android 8+ companion for paired Termux devices. This is separate
+from ASCII keyboard input. Install only the signed `cwc-clipboard-android.apk`
+published with the CWC release, comparing its companion SHA-256 file and
+signing-certificate fingerprint before first use. The SHA-256 signing
+certificate fingerprint for `org.chatwithcli.clipboard` is
+`f46da02ad706c349e73f6d5aaa28d7359a33fb5ce55992ce507394b03a7be89e`.
+Check it with `apksigner verify --print-certs cwc-clipboard-android.apk`.
+Both the Relay and native
+Android arm64 Agent need alpha.25 or newer. The operation uses no root/ADB
+clipboard calls and does not ask for Accessibility permissions.
+
+1. Pause the old Agent. On the phone, run `cwc agent clipboard pair` in Termux.
+   Use the same `--config` or `--state-dir` before `pair` if you customized it.
+   In **CWC 剪贴板**, tap **显示／隐藏配对码**, select and copy the code locally,
+   paste into the hidden Termux prompt, then press Enter. Do not send this
+   code to a chat, include it in a command, or capture it in a log. The code
+   is a certificate pin and random secret stored in private Agent state.
+   Clear the code from system and keyboard clipboard history after pairing.
+2. Reconnect the enrolled OAuth Agent with its existing computer-control
+   permission. The device owner must invoke the tool on the trusted Relay;
+   sharing even a full tool profile does not grant this RPC. A user with
+   independent shell access can still access that user's files: keep the
+   Agent and phone trusted. Refresh MCP tools after the upgrade.
+3. Tap **接收一次** and wait for ready status. Switch back to the intended app.
+   For up to 90 seconds the companion listens on 127.0.0.1:38143 using
+   pinned TLS. Example account MCP call (use your own selector):
+   `computer_clipboard_set({"device":"d/1","text":"示例 🌟"})`.
+   It replaces existing clipboard text once (non-empty Unicode, up to 65,536
+   UTF-8 bytes, no NUL). The tool does not read the previous or new clipboard,
+   paste, type, or submit. Do not transfer secrets: the calling client, trusted
+   Relay, system clipboard and input method can see clipboard-bound text.
+4. Manually paste in the intended field to verify. Success means the
+   platform call returned, not that vendor policy permitted the write. If
+   the connection drops, check the device before retrying. No auto-retry.
+5. Tap **取消接收** to cancel, or **解除配对** to rotate the secret and stop
+   reception. Run `cwc agent clipboard unpair` locally and reconnect to
+   remove the Agent copy and update advertised capabilities.
+
 ## CPU wake lock and battery settings
 
 The native Android Agent requests Termux's CPU wake lock at startup using

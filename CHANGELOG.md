@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.0-alpha.25 · 2026-12-15
+
+- Add [owner-only Android clipboard writes](docs/android-computer-use.md#one-shot-write-only-clipboard)
+  via `computer_clipboard_set`. Requires the companion APK and explicit local
+  pairing and arming. No clipboard read, auto-paste or submit. Experimental:
+  accepting the Android API call is not a guarantee of OS policy or paste.
+- Concurrent MCP sessions no longer wait for a long-running request billed to
+  the same account. Admission reserves input bytes and settles actual HTTP and
+  Agent payload bytes. Existing OAuth, share, owner, and quota checks remain.
+- Conflicting interactive input, simultaneous writes to the same file and
+  conflicting writes to a PTY return busy rather than racing. Independent
+  calls, reads and waits stay concurrent. Update both Relay and Agent.
+
 ## 0.1.0-alpha.24 · 2026-12-13
 
 - Make the local CWC confirmation click optional for [Host terminal](docs/host-terminal.md)

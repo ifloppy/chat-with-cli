@@ -90,6 +90,8 @@ func parseSharePermissions(form url.Values) (sharePermissions, error) {
 // Exact allowlist: new or unknown Agent tools do not inherit shared authority.
 func shareToolPermission(method string) sharePermissions {
 	switch method {
+	case "computer_clipboard_set":
+		return 0 // explicit owner-only capability, including for legacy full shares
 	case "system_info", "fs_read", "fs_read_image", "fs_list", "fs_search", "checkpoint_read":
 		return shareFileRead
 	case "fs_write", "fs_patch", "fs_delete", "fs_move", "fs_mkdir", "checkpoint_write":

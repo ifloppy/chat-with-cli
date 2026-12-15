@@ -61,6 +61,12 @@ func newControlFixture(t *testing.T, meter bool) controlFixture {
 }
 func TestSharePermissionCatalogAndProfiles(t *testing.T) {
 	for _, tool := range mcpserver.ToolCatalog() {
+		if tool.Name == "computer_clipboard_set" {
+			if shareToolPermission(tool.Name) != 0 {
+				t.Fatal("clipboard must not inherit any share permission")
+			}
+			continue
+		}
 		if shareToolPermission(tool.Name) == 0 {
 			t.Errorf("unclassified tool %s", tool.Name)
 		}
@@ -90,6 +96,33 @@ func TestSharePermissionCatalogAndProfiles(t *testing.T) {
 		t.Fatal("old grants must preserve full permissions")
 	}
 }
+func TestClipboardGuardRequiresCurrentOwner(t *testing.T) {
+	f := newControlFixture(t, false)
+	s := f.server
+	for _, user := range []User{f.guest, f.other} {
+		ctx := authzctx.WithUserID(context.Background(), user.ID)
+		if _, done, err := s.BeginDeviceCall(ctx, controlTestRoute, "computer_clipboard_set"); err == nil {
+			done()
+			t.Fatal("full device share acquired clipboard write")
+		}
+	}
+	ctx := authzctx.WithUserID(context.Background(), f.owner.ID)
+	guarded, done, err := s.BeginDeviceCall(ctx, controlTestRoute, "computer_clipboard_set")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	if !authzctx.Allowed(guarded) {
+		t.Fatal("owner denied")
+	}
+	s.mu.Lock()
+	delete(s.devices, controlTestRoute)
+	s.mu.Unlock()
+	if authzctx.Allowed(guarded) {
+		t.Fatal("removed owner still authorized")
+	}
+}
+
 func TestSharedToolGuardEnforcesPermissionAndGrantIdentity(t *testing.T) {
 	f := newControlFixture(t, false)
 	s := f.server
