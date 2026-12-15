@@ -69,30 +69,52 @@ func (e *Engine) loadClipboardPair() ([32]byte, [32]byte, bool) {
 }
 
 func (e *Engine) AndroidClipboardAvailable() bool {
-	if runtime.GOOS != "android" || !e.cfg.AllowComputerControl {
-		return false
-	}
-	_, _, paired := e.loadClipboardPair()
-	return paired
+	return e.clipboardBackend(runtime.GOOS == "android") != ClipboardModeOff
 }
 
 func (e *Engine) AndroidClipboardSet(ctx context.Context, in AndroidClipboardInput) error {
-	if runtime.GOOS != "android" {
+	return e.writeAndroidClipboard(ctx, in.Text, runtime.GOOS == "android", setTermuxClipboard)
+}
+
+func (e *Engine) writeAndroidClipboard(ctx context.Context, text string, android bool, termuxWrite func(context.Context, string) error) error {
+	if !android {
 		return errors.New("clipboard writing requires the Android Termux Agent")
 	}
 	if !e.cfg.AllowComputerControl {
 		return errors.New("Android computer control is disabled")
 	}
-	fp, token, ok := e.loadClipboardPair()
-	if !ok {
-		return errors.New("pair the CWC Clipboard app with the Termux Agent first")
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return setAndroidClipboard(ctx, androidClipboardAddress, fp, token, in.Text)
+	if err := validateClipboardText(text); err != nil {
+		return err
+	}
+	switch e.clipboardBackend(android) {
+	case ClipboardModeTermux:
+		// Opt-in is read per request. Never fall back after disabled/missing
+		// Termux:API, execution failure, cancellation, or unconfirmed write.
+		return termuxWrite(ctx, text)
+	case ClipboardModeAPK:
+		fp, token, ok := e.loadClipboardPair()
+		if !ok {
+			return errors.New("pair the CWC Clipboard app with the Termux Agent first")
+		}
+		return setAndroidClipboard(ctx, androidClipboardAddress, fp, token, text)
+	default:
+		return errors.New("clipboard writing is disabled; opt in locally with cwc agent clipboard termux-enable or pair the CWC Clipboard app")
+	}
+}
+
+func validateClipboardText(text string) error {
+	if len(text) > androidClipboardLimit || !utf8.ValidString(text) || strings.TrimSpace(text) == "" || strings.ContainsRune(text, 0) {
+		return errors.New("clipboard text must be non-blank UTF-8 without NUL and at most 64 KiB")
+	}
+	return nil
 }
 
 func setAndroidClipboard(ctx context.Context, address string, fingerprint, token [32]byte, text string) error {
-	if len(text) == 0 || len(text) > androidClipboardLimit || !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
-		return errors.New("clipboard text must be non-empty UTF-8 without NUL and at most 64 KiB")
+	if err := validateClipboardText(text); err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

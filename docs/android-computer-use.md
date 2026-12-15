@@ -61,6 +61,39 @@ the desired flags and environment. Existing Termux lifecycle and updater
 commands still apply. Android may suspend or terminate Termux in the background,
 and screen capture depends on the device display and lock state.
 
+## Clipboard using Termux:API
+
+The unreleased Termux backend runs the official `termux-clipboard-set`
+command directly through stdin. It replaces the existing system clipboard
+once per call without requiring the CWC companion APK, a pairing code, or a
+local tap on every write. It never calls `termux-clipboard-get`, presses Paste,
+or submits a form. Upstream [Termux:API's clipboard handler](https://github.com/termux/termux-api/blob/master/app/src/main/java/com/termux/api/apis/ClipboardAPI.java#L17-L38)
+internally attempts to read the old clipboard before choosing the write branch
+but does not return the old content on that branch. Use the CWC companion
+below if you prefer a write-only Android implementation.
+
+1. Use the standard `com.termux` app with the official [Termux:API add-on](https://github.com/termux/termux-api)
+   signed by the same source as your installed Termux. In Termux, install the
+   matching CLI package with `pkg install termux-api` if it is missing. The
+   presence of `termux-clipboard-set` alone does not confirm the backend can
+   write. Termux distribution variants may bundle a different set of APIs.
+2. Run `cwc agent clipboard termux-enable` in the phone's terminal (with the
+   same `--config` or `--state-dir` option before the action if customized).
+   Reconnect the owner-enrolled Agent with its existing computer-control
+   permission, and refresh the MCP tools. This opt-in persists until disabled
+   and does not grant clipboard access to delegated shares.
+3. Call `computer_clipboard_set` on your own selected device. Unicode,
+   including Chinese, emoji and line breaks, goes through stdin, not
+   command-line arguments. Leading/trailing whitespace is preserved, but
+   blank or invalid UTF-8/NUL input and payloads over 64 KiB are rejected.
+   The add-on can be affected by Android background and clipboard policy;
+   verify with a harmless sample and manual paste. If the call fails or
+   times out, check the device first. CWC does not retry or fall back.
+4. To revoke clipboard writes on the device, run
+   `cwc agent clipboard disable`. Reconnect to hide the tool from its
+   advertised capabilities. To select the distinct APK path, run
+   `cwc agent clipboard pair` and follow the steps below.
+
 ## One-shot write-only clipboard
 
 Experimental Android 8+ companion for paired Termux devices. This is separate
@@ -71,8 +104,8 @@ certificate fingerprint for `org.chatwithcli.clipboard` is
 `f46da02ad706c349e73f6d5aaa28d7359a33fb5ce55992ce507394b03a7be89e`.
 Check it with `apksigner verify --print-certs cwc-clipboard-android.apk`.
 Both the Relay and native
-Android arm64 Agent need alpha.25 or newer. The operation uses no root/ADB
-clipboard calls and does not ask for Accessibility permissions.
+Android arm64 Agent need alpha.25 or newer. This alternative uses no
+root/ADB clipboard calls and does not ask for Accessibility permissions.
 
 1. Pause the old Agent. On the phone, run `cwc agent clipboard pair` in Termux.
    Use the same `--config` or `--state-dir` before `pair` if you customized it.

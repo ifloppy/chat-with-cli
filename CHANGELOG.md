@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Add [direct Termux:API clipboard writes](docs/android-computer-use.md#clipboard-using-termuxapi)
+  after local opt-in. The Android Agent invokes the official helper via stdin,
+  without the CWC companion APK or a per-write tap. Existing owner/OAuth and
+  computer-control permissions stay in force. The separately paired APK mode
+  remains available; failures never switch between backends.
+
 ## 0.1.0-alpha.25 · 2026-12-15
 
 - Add [owner-only Android clipboard writes](docs/android-computer-use.md#one-shot-write-only-clipboard)

@@ -428,7 +428,7 @@ func New(caller Caller) *mcp.Server {
 	addTool[engine.ComputerScrollInput, engine.Ack](server, caller, "computer_scroll", "Scroll horizontally and/or vertically at the current pointer position.")
 	if cap, ok := caller.(interface{ AndroidClipboardAvailable() bool }); !ok || cap.AndroidClipboardAvailable() {
 		addTool[engine.AndroidClipboardInput, engine.Ack](server, caller, "computer_clipboard_set",
-			"Set the paired Android device clipboard to this Unicode text once. Replaces clipboard contents; does not read or paste. Requires the owner, computer-control permission, and CWC Clipboard app armed locally. OK means Android accepted the API call, not that vendor policy was verified.")
+			"Request a single Android clipboard replacement with Unicode text. Requires the owner, computer-control permission, and local opt-in to Termux:API or the armed paired CWC Clipboard app. CWC does not read, paste, or submit. An OK response confirms helper completion, not that Android allowed the final clipboard write; verify manually.")
 	}
 	addTool[engine.ComputerTypeInput, engine.Ack](server, caller, "computer_type", "Type text into the currently focused application.")
 	addTool[engine.ComputerKeyInput, engine.Ack](server, caller, "computer_key", "Send a key chord such as ctrl+shift+p or Return to the focused application.")
