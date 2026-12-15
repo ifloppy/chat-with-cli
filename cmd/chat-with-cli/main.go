@@ -1235,6 +1235,8 @@ func approvalCategory(method string) string {
 		return "screen-read"
 	case "computer_observe", "computer_ui_tree", "computer_ui_find", "computer_ui_wait", "computer_ui_get_text":
 		return "desktop-read"
+	case protocol.MethodAndroidClipboard:
+		return "clipboard-write"
 	case "computer_ui_focus", "computer_ui_action", "computer_ui_invoke", "computer_ui_set_text", "computer_move", "computer_click", "computer_scroll", "computer_type", "computer_key", "computer_touch", "computer_launch", "computer_actions":
 		return "computer-input"
 	default:

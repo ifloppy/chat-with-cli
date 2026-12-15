@@ -215,6 +215,8 @@ func (b *Broker) call(ctx context.Context, device, method string, raw json.RawMe
 		requiredFeature = "mcp_management_v1"
 	case "fs_read_image":
 		requiredFeature = "fs_read_image_v1"
+	case protocol.MethodAndroidClipboard:
+		requiredFeature = protocol.FeatureAndroidClipboard
 	case "computer_touch", "computer_launch", "computer_actions":
 		requiredFeature = "android_computer_use_v1"
 	}

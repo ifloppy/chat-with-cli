@@ -472,6 +472,9 @@ func (c *Client) sendCapabilities(ctx context.Context, conn *websocket.Conn, pri
 			features = append(features, protocol.OwnerShellMethod)
 		}
 	}
+	if c.Engine.AndroidClipboardAvailable() {
+		features = append(features, protocol.FeatureAndroidClipboard)
+	}
 	if c.Engine.AndroidComputerUse() {
 		features = append(features, "android_computer_use_v1")
 	}
@@ -519,7 +522,11 @@ func (c *Client) handle(ctx context.Context, request protocol.Request) protocol.
 		return c.handleWorkbench(ctx, method, request)
 	}
 	if c.OnToolCall != nil {
-		c.OnToolCall(ToolCall{Method: request.Method, Args: request.Args})
+		args := request.Args
+		if request.Method == protocol.MethodAndroidClipboard {
+			args = nil // clipboard payload is never passed to observers or audit hooks
+		}
+		c.OnToolCall(ToolCall{Method: request.Method, Args: args})
 	}
 	if c.AuthorizeRequest != nil {
 		if err := c.AuthorizeRequest(ctx, request); err != nil {

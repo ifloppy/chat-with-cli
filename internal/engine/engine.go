@@ -695,6 +695,15 @@ func (e *Engine) invoke(ctx context.Context, method string, raw json.RawMessage)
 			return nil, err
 		}
 		return Ack{OK: true}, nil
+	case "computer_clipboard_set":
+		in, err := decode[AndroidClipboardInput](raw)
+		if err != nil {
+			return nil, errors.New("invalid clipboard request")
+		}
+		if err := e.AndroidClipboardSet(ctx, in); err != nil {
+			return nil, err
+		}
+		return Ack{OK: true}, nil
 	case "computer_type":
 		in, err := decode[ComputerTypeInput](raw)
 		if err != nil {

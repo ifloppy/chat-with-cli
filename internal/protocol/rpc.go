@@ -7,8 +7,10 @@ import (
 )
 
 const (
-	FeatureRPCCancel = "rpc_cancel_v1"
-	MethodRPCCancel  = "agent_cancel"
+	FeatureAndroidClipboard = "android_clipboard_write_v1"
+	MethodAndroidClipboard  = "computer_clipboard_set"
+	FeatureRPCCancel        = "rpc_cancel_v1"
+	MethodRPCCancel         = "agent_cancel"
 )
 
 // Request is the small RPC envelope used between relay and device agents.
