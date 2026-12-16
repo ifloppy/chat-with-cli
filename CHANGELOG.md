@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.27 · 2026-12-16
+
+- Document MCP file-tool limits in the schema: text reads default to 64 KiB with a stock 256 KiB cap; the 8 MiB write budget covers the encoded JSON request, not the file size.
+
 - Add opt-in, owner-only browser file upload up to 32 MiB with device-confirmed progress and atomic no-overwrite publication. The Agent verifies the complete checksum before making the file visible.
 
 - Add owner-only browser CPU and memory snapshots and opt-in browsing of approved Linux/Termux folders. Requires a compatible Agent; older clients remain connected.
