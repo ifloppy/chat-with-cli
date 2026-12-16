@@ -159,8 +159,12 @@ func (b *Broker) Call(ctx context.Context, device, method string, raw json.RawMe
 
 // BrowserDeviceCall is internal to the signed-in owner page, not MCP.
 func (b *Broker) BrowserDeviceCall(ctx context.Context, route, method string, raw json.RawMessage) (json.RawMessage, error) {
+	limit := 4096
+	if method == protocol.MethodBrowserUpload {
+		limit = protocol.MaxBrowserUploadRPCBytes
+	}
 	if ctx == nil || protocol.BrowserDeviceFeature(method) == "" || !strings.HasPrefix(route, "id/") ||
-		!protocol.ValidDeviceID(strings.TrimPrefix(route, "id/")) || len(raw) > 4096 {
+		!protocol.ValidDeviceID(strings.TrimPrefix(route, "id/")) || len(raw) > limit {
 		return nil, errors.New("invalid browser device request")
 	}
 	return b.call(ctx, route, method, raw, "")

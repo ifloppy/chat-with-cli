@@ -60,20 +60,30 @@ type browserDeviceCaller interface {
 }
 
 type browserDevicePage struct {
-	server *Server
-	broker browserDeviceCaller
-	key    []byte
-	active chan struct{}
+	server  *Server
+	broker  browserDeviceCaller
+	key     []byte
+	active  chan struct{}
+	uploads browserUploadJobs
 }
 
 func (s *Server) RegisterBrowserDevices(mux *http.ServeMux, b *relay.Broker) {
-	p := newBrowserDevicePage(s, b)
+	newBrowserDevicePage(s, b).register(mux)
+}
+
+func (p *browserDevicePage) register(mux *http.ServeMux) {
 	mux.Handle("GET /account/device-tools/{id}", p)
 	mux.Handle("POST /account/device-tools/{id}", p)
+	mux.HandleFunc("POST /account/device-tools/{id}/upload", p.uploadRequest)
+	mux.HandleFunc("GET /assets/browser-upload.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(browserUploadScript)
+	})
 }
 
 func newBrowserDevicePage(s *Server, b browserDeviceCaller) *browserDevicePage {
-	return &browserDevicePage{server: s, broker: b, key: []byte(randomToken(32)), active: make(chan struct{}, 4)}
+	return &browserDevicePage{server: s, broker: b, key: []byte(randomToken(32)), active: make(chan struct{}, 4), uploads: browserUploadJobs{jobs: make(map[string]*browserWebUpload)}}
 }
 
 func (p *browserDevicePage) csrf(handle string) string {
@@ -97,6 +107,9 @@ type browserDeviceView struct {
 	Resources, Files, HasResources, HasFiles, Truncated bool
 	Roots                                               []browserRootOption
 	Entries                                             []browserDisplayEntry
+	Upload                                              bool
+	UploadLimit                                         int
+	RootLabel                                           string
 }
 
 func (p *browserDevicePage) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -127,6 +140,8 @@ func (p *browserDevicePage) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	page := browserDeviceView{Name: name, CSRF: p.csrf(handle), Locale: locale, Action: "/account/device-tools/" + id}
 	page.Resources = p.broker.DeviceSupportsFeature(route, protocol.FeatureBrowserResources)
 	page.Files = p.broker.DeviceSupportsFeature(route, protocol.FeatureBrowserFiles)
+	page.Upload = page.Files && p.broker.DeviceSupportsFeature(route, protocol.FeatureBrowserUpload)
+	page.UploadLimit = protocol.MaxBrowserUploadBytes
 	if r.Method == http.MethodPost {
 		origins := r.Header.Values("Origin")
 		r.Body = http.MaxBytesReader(w, r.Body, 4096)
@@ -199,7 +214,11 @@ func (p *browserDevicePage) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	// A same-origin navigation POST must retain Origin; no referrer leaves the site.
 	w.Header().Set("Referrer-Policy", "same-origin")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+	csp := "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	if page.Upload && page.HasFiles && page.Root > 0 && page.RootLabel != "" {
+		csp += "; script-src 'self'; connect-src 'self'"
+	}
+	w.Header().Set("Content-Security-Policy", csp)
 	if err := executeSecurityTemplate(w, r, browserDeviceTemplate, page); err != nil {
 		http.Error(w, "device page unavailable", http.StatusInternalServerError)
 	}
@@ -235,6 +254,9 @@ func (p *browserDeviceView) acceptReply(method string, reply json.RawMessage) er
 	for i, name := range d.Roots {
 		if name != "" && len(name) <= 4096 {
 			p.Roots = append(p.Roots, browserRootOption{i + 1, name})
+			if i+1 == p.Root {
+				p.RootLabel = name
+			}
 		}
 	}
 	for _, e := range d.Entries {
@@ -252,7 +274,14 @@ func (p *browserDeviceView) acceptReply(method string, reply json.RawMessage) er
 }
 
 var browserDeviceZH = map[string]string{
-	"My devices":            "我的设备",
+	"My devices":      "我的设备",
+	"Upload one file": "上传单个文件",
+	"Choose one file or drop it here (up to 32 MiB).": "选择或拖入一个文件（最多 32 MiB）。",
+	"Upload":                       "上传",
+	"Cancel upload":                "取消上传",
+	"Destination":                  "目标目录",
+	"No file will be overwritten.": "不会覆盖任何文件。",
+	"Uploads require a compatible Agent with explicit file-upload permission.": "上传需要新版 Agent，并在设备端明确启用文件上传权限。",
 	"Device tools":          "设备工具",
 	"System resources":      "系统资源",
 	"Sample CPU and memory": "查看 CPU 和内存",
@@ -270,10 +299,10 @@ var browserDeviceZH = map[string]string{
 	"Type":                 "类型",
 	"No visible entries.":  "没有可显示的条目。",
 	"No approved folders.": "没有已授权目录。",
-	"Directory view is capped at the first 200 entries.":                                              "目录视图仅显示前 200 个条目。",
-	"Browse approved folders. File contents, hidden files, links and changes are not available here.": "浏览已授权目录。不读取文件内容、不显示隐藏文件或链接，也不修改文件。",
-	"Remote folder browsing is disabled until enabled on the device.":                                 "请在设备端启用远程目录浏览。",
-	"Device could not complete the request. Confirm it is online and try again.":                      "设备未完成请求。请确认设备在线后重试。",
+	"Directory view is capped at the first 200 entries.":                                   "目录视图仅显示前 200 个条目。",
+	"Browse approved folders. Hidden files, links and remote file contents are not shown.": "浏览已授权目录。不显示隐藏文件、链接或远程文件内容。",
+	"Remote folder browsing is disabled until enabled on the device.":                      "请在设备端启用远程目录浏览。",
+	"Device could not complete the request. Confirm it is online and try again.":           "设备未完成请求。请确认设备在线后重试。",
 }
 
 func (p browserDeviceView) Text(label string) string {
@@ -295,10 +324,24 @@ var browserDeviceTemplate = template.Must(template.New("browser-device").Parse(`
 {{else}}<p class="muted">{{$.Text "Resource sampling requires a connected Agent supporting this feature."}}</p>{{end}}</section>
 <section class="surface table-card" id="device-files"><div class="section-heading table-intro"><h2>{{$.Text "Remote files"}}</h2></div>
 {{if .Files}}
-<p>{{$.Text "Browse approved folders. File contents, hidden files, links and changes are not available here."}}</p>
+<p>{{$.Text "Browse approved folders. Hidden files, links and remote file contents are not shown."}}</p>
 <form class="inline" method="post" action="{{$.Action}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><input type="hidden" name="root" value="0"><input type="hidden" name="path" value=""><button class="tonal" name="action" value="files" type="submit">{{$.Text "Approved roots"}}</button></form>
 {{if .HasFiles}}
 {{if .Root}}<p><code>/{{.Path}}</code></p>
+{{if and .Upload .RootLabel}}
+<section class="surface" id="device-upload">
+<h3>{{$.Text "Upload one file"}}</h3>
+<p>{{$.Text "Destination"}}: <code>{{.RootLabel}}/{{.Path}}</code></p>
+<form data-cwc-upload data-url="{{.Action}}/upload" data-csrf="{{.CSRF}}" data-root="{{.Root}}" data-dir="{{.Path}}" data-max="{{.UploadLimit}}">
+<label class="field-help" data-upload-drop>{{$.Text "Choose one file or drop it here (up to 32 MiB)."}} <input aria-label="{{$.Text "Upload one file"}}" type="file"></label>
+<p class="muted">{{$.Text "No file will be overwritten."}}</p>
+<button class="primary" data-upload-start type="submit" disabled>{{$.Text "Upload"}}</button>
+<button class="outlined" data-upload-cancel type="button" disabled>{{$.Text "Cancel upload"}}</button>
+<div><progress aria-label="{{$.Text "Upload"}}" max="1" value="0"></progress></div><p data-upload-status role="status" aria-live="polite"></p>
+</form>
+</section>
+<script defer src="/assets/browser-upload.js"></script>
+{{else}}<p class="muted">{{$.Text "Uploads require a compatible Agent with explicit file-upload permission."}}</p>{{end}}
 <form class="inline" method="post" action="{{$.Action}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><input type="hidden" name="root" value="{{.Root}}"><input type="hidden" name="path" value="{{.Parent}}"><button class="outlined" name="action" value="files" type="submit">{{$.Text "Go up"}}</button></form>
 <form class="inline" method="post" action="{{$.Action}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><input type="hidden" name="root" value="{{.Root}}"><input type="hidden" name="path" value="{{.Path}}"><button class="outlined" name="action" value="files" type="submit">{{$.Text "Refresh folder"}}</button></form>
 {{if .Truncated}}<p class="muted">{{$.Text "Directory view is capped at the first 200 entries."}}</p>{{end}}

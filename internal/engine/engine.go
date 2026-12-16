@@ -555,6 +555,14 @@ func (e *Engine) invoke(ctx context.Context, method string, raw json.RawMessage)
 		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		return e.browserResources(probe)
+	case protocol.MethodBrowserUpload:
+		var in protocol.BrowserUploadRequest
+		if len(raw) > protocol.MaxBrowserUploadRPCBytes || json.Unmarshal(raw, &in) != nil {
+			return nil, errors.New("invalid browser upload request")
+		}
+		upload, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		return e.browserUpload(upload, in)
 	case protocol.MethodBrowserFiles:
 		in, err := decode[protocol.BrowserFilesQuery](raw)
 		if err != nil {

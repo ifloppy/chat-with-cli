@@ -208,7 +208,9 @@ Remote folder browsing is **off by default**. On a compatible device, use
 `allow_browser_files = true` in the local `[agent]` configuration and restart
 the Agent. Browser device tools are unavailable in interactive ask mode. Use narrow, explicit `--root` directories; no new filesystem
 roots are granted. The browser only lists visible names, up to 200 entries
-per directory. It does not expose file contents, hidden paths or symlinks,
-and cannot upload, download, modify or delete files. Disable it in the local
+per directory. It does not expose file contents, hidden paths or symlinks.
+[Browser upload](file-transfer-design.md) is a separate, explicit opt-in;
+browsing alone does not grant writes. Downloading, replacing and deleting are
+not offered by this browser panel. Disable it in the local
 configuration and restart, or disable/revoke the device on the Relay to cut
 off access. Updating only the Relay does not update Agents.

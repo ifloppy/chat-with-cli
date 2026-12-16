@@ -352,6 +352,9 @@ func (c *Client) serve(parent context.Context, conn *websocket.Conn, socketToken
 		}
 	}
 	ctx = c.hostDesktopLink(ctx, socketToken, owner)
+	if c.enrolledOAuthDevice() && c.AuthorizeRequest == nil {
+		ctx = c.Engine.BrowserUploadContext(ctx)
+	}
 	workbenchCtx := ctx
 	if len(c.Workbench) > 0 {
 		var stop context.CancelFunc
@@ -478,6 +481,9 @@ func (c *Client) sendCapabilities(ctx context.Context, conn *websocket.Conn, pri
 		}
 		if c.Engine.BrowserFilesAvailable() {
 			features = append(features, protocol.FeatureBrowserFiles)
+		}
+		if c.Engine.BrowserUploadsAvailable() {
+			features = append(features, protocol.FeatureBrowserUpload)
 		}
 	}
 	if c.enrolledOAuthDevice() && c.Engine.AndroidClipboardAvailable() {

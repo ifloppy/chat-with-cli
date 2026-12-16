@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add opt-in, owner-only browser file upload up to 32 MiB with device-confirmed progress and atomic no-overwrite publication. The Agent verifies the complete checksum before making the file visible.
+
 - Add owner-only browser CPU and memory snapshots and opt-in browsing of approved Linux/Termux folders. Requires a compatible Agent; older clients remain connected.
 
 ## 0.1.0-alpha.26 · 2026-12-16

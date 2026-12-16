@@ -16,6 +16,8 @@ func BrowserDeviceFeature(method string) string {
 		return FeatureBrowserResources
 	case MethodBrowserFiles:
 		return FeatureBrowserFiles
+	case MethodBrowserUpload:
+		return FeatureBrowserUpload
 	default:
 		return ""
 	}

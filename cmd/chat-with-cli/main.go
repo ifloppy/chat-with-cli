@@ -284,9 +284,9 @@ func applyCapabilityProfile(fs *flag.FlagSet, profile string, allowFileWrite, al
 	return nil
 }
 
-func newEngine(roots []string, allowFileWrite, allowExec bool, execSandbox string, allowScreen, allowAccessibility, allowComputer bool, computerPersist, stateDir, killSwitchPath string, protectedPaths, redactLineTerms []string, maxActiveTasks int, allowBrowserFiles bool) (*engine.Engine, error) {
+func newEngine(roots []string, allowFileWrite, allowExec bool, execSandbox string, allowScreen, allowAccessibility, allowComputer bool, computerPersist, stateDir, killSwitchPath string, protectedPaths, redactLineTerms []string, maxActiveTasks int, allowBrowserFiles, allowBrowserUploads bool) (*engine.Engine, error) {
 	eng, err := engine.New(engine.Config{
-		Roots: roots, AllowFileWrite: allowFileWrite, AllowBrowserFiles: allowBrowserFiles, AllowExec: allowExec, ExecSandbox: execSandbox, AllowScreen: allowScreen,
+		Roots: roots, AllowFileWrite: allowFileWrite, AllowBrowserFiles: allowBrowserFiles, AllowBrowserUploads: allowBrowserUploads, AllowExec: allowExec, ExecSandbox: execSandbox, AllowScreen: allowScreen,
 		AllowAccessibility: allowAccessibility,
 		AndroidBackend:     os.Getenv("CWC_ANDROID_BACKEND"), AndroidADBSerial: os.Getenv("CWC_ANDROID_ADB_SERIAL"),
 		AllowComputerControl: allowComputer, ComputerPersistMode: computerPersist,
@@ -317,7 +317,7 @@ func runLocal(args []string) error {
 		return err
 	}
 	applyCodingRootDefault(roots, *allowFileWrite, *allowExec)
-	eng, err := newEngine(*roots, *allowFileWrite, *allowExec, *execSandbox, *allowScreen, *allowAccessibility, *allowComputer, *computerPersist, *stateDir, *killSwitchPath, nil, nil, *maxActiveTasks, false)
+	eng, err := newEngine(*roots, *allowFileWrite, *allowExec, *execSandbox, *allowScreen, *allowAccessibility, *allowComputer, *computerPersist, *stateDir, *killSwitchPath, nil, nil, *maxActiveTasks, false, false)
 	if err != nil {
 		return err
 	}
@@ -377,7 +377,7 @@ func runServe(args []string) error {
 		return fmt.Errorf("refusing unauthenticated non-loopback listen %q", *listen)
 	}
 	applyCodingRootDefault(roots, *allowFileWrite, *allowExec)
-	eng, err := newEngine(*roots, *allowFileWrite, *allowExec, *execSandbox, *allowScreen, *allowAccessibility, *allowComputer, *computerPersist, *stateDir, *killSwitchPath, nil, nil, *maxActiveTasks, false)
+	eng, err := newEngine(*roots, *allowFileWrite, *allowExec, *execSandbox, *allowScreen, *allowAccessibility, *allowComputer, *computerPersist, *stateDir, *killSwitchPath, nil, nil, *maxActiveTasks, false, false)
 	if err != nil {
 		return err
 	}
@@ -1355,6 +1355,7 @@ func runAgentCommand(command string, args []string) error {
 	manualOAuth := fs.Bool("manual-oauth", false, "use headless OAuth and paste the final callback URL instead of opening a local browser")
 	debug := fs.Bool("debug", false, "print rate-limited, redacted Agent connection diagnostics (never tokens or URLs)")
 	approvalMode := fs.String("approval-mode", approvalConfigured, "configured, ask, or allow-all; ask/allow-all temporarily expose all capabilities for this process")
+	allowBrowserUploads := fs.Bool("allow-browser-uploads", false, "allow owner-only non-overwriting uploads to approved Linux folders (requires file writes and browser browsing)")
 	allowBrowserFiles := fs.Bool("allow-browser-files", false, "let only the device owner browse approved folders in their browser (Linux and Termux; no content or writes)")
 	androidWakeLock := fs.Bool("android-wake-lock", true, "request the Termux CPU wake lock when starting on Android")
 	androidWakeUnlock := fs.Bool("android-wake-unlock-on-stop", false, "release the shared Termux wake lock on Agent exit (may affect other sessions)")
@@ -1367,6 +1368,9 @@ func runAgentCommand(command string, args []string) error {
 	values, err := config.LoadOptional(*configPath)
 	if err != nil {
 		return fmt.Errorf("load agent config: %w", err)
+	}
+	if !flagWasSet(fs, "allow-browser-uploads") {
+		*allowBrowserUploads = values.Bool(*allowBrowserUploads, "agent.allow_browser_uploads")
 	}
 	if !flagWasSet(fs, "allow-browser-files") {
 		*allowBrowserFiles = values.Bool(*allowBrowserFiles, "agent.allow_browser_files")
@@ -1519,7 +1523,7 @@ func runAgentCommand(command string, args []string) error {
 		protectedPaths = append(protectedPaths, *identityPath)
 	}
 	protectedPaths = append(protectedPaths, (*extraProtectedPaths)...)
-	eng, err := newEngine(*roots, *allowFileWrite, *allowExec, *execSandbox, *allowScreen, *allowAccessibility, *allowComputer, *computerPersist, *stateDir, *killSwitchPath, protectedPaths, *redactLineTerms, *maxActiveTasks, *allowBrowserFiles)
+	eng, err := newEngine(*roots, *allowFileWrite, *allowExec, *execSandbox, *allowScreen, *allowAccessibility, *allowComputer, *computerPersist, *stateDir, *killSwitchPath, protectedPaths, *redactLineTerms, *maxActiveTasks, *allowBrowserFiles, *allowBrowserUploads)
 	if err != nil {
 		return err
 	}

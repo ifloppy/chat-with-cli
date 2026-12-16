@@ -15,6 +15,7 @@ type Config struct {
 	Roots                []string
 	AllowFileWrite       bool
 	AllowBrowserFiles    bool
+	AllowBrowserUploads  bool
 	AllowExec            bool
 	ExecSandbox          string
 	AllowScreen          bool
