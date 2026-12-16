@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.26 · 2026-12-16
 
 - Add [direct Termux:API clipboard writes](docs/android-computer-use.md#clipboard-using-termuxapi)
   after local opt-in. The Android Agent invokes the official helper via stdin,
