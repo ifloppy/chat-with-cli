@@ -63,7 +63,7 @@ and screen capture depends on the device display and lock state.
 
 ## Clipboard using Termux:API
 
-The unreleased Termux backend runs the official `termux-clipboard-set`
+Since v0.1.0-alpha.26, the Termux backend runs the official `termux-clipboard-set`
 command directly through stdin. It replaces the existing system clipboard
 once per call without requiring the CWC companion APK, a pairing code, or a
 local tap on every write. It never calls `termux-clipboard-get`, presses Paste,
