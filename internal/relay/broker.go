@@ -151,10 +151,19 @@ func (b *Broker) DeviceSupportsFeature(device, feature string) bool {
 }
 
 func (b *Broker) Call(ctx context.Context, device, method string, raw json.RawMessage) (json.RawMessage, error) {
-	if protocol.WorkbenchMethod(method).Valid() || method == protocol.OwnerShellMethod || method == protocol.HostShellMethod || method == protocol.OwnerDesktopMethod || method == protocol.HostDesktopMethod {
+	if protocol.BrowserDeviceFeature(method) != "" || protocol.WorkbenchMethod(method).Valid() || method == protocol.OwnerShellMethod || method == protocol.HostShellMethod || method == protocol.OwnerDesktopMethod || method == protocol.HostDesktopMethod {
 		return nil, errors.New("workbench methods are not MCP tools")
 	}
 	return b.call(ctx, device, method, raw, "")
+}
+
+// BrowserDeviceCall is internal to the signed-in owner page, not MCP.
+func (b *Broker) BrowserDeviceCall(ctx context.Context, route, method string, raw json.RawMessage) (json.RawMessage, error) {
+	if ctx == nil || protocol.BrowserDeviceFeature(method) == "" || !strings.HasPrefix(route, "id/") ||
+		!protocol.ValidDeviceID(strings.TrimPrefix(route, "id/")) || len(raw) > 4096 {
+		return nil, errors.New("invalid browser device request")
+	}
+	return b.call(ctx, route, method, raw, "")
 }
 
 // OwnerShellCall requires the exact authenticated peer and a typed,
@@ -224,6 +233,9 @@ func (b *Broker) call(ctx context.Context, device, method string, raw json.RawMe
 	case "computer_touch", "computer_launch", "computer_actions":
 		requiredFeature = "android_computer_use_v1"
 	}
+	if browserFeature := protocol.BrowserDeviceFeature(method); browserFeature != "" {
+		requiredFeature = browserFeature
+	}
 	if requiredFeature != "" {
 		p.stateMu.RLock()
 		supported := slices.Contains(p.capabilities.Features, requiredFeature)
@@ -252,7 +264,7 @@ func (b *Broker) call(ctx context.Context, device, method string, raw json.RawMe
 	if method == protocol.MethodAndroidClipboard && (guard == nil || !authenticated || !strings.HasPrefix(device, "id/") || !protocol.ValidDeviceID(strings.TrimPrefix(device, "id/"))) {
 		return nil, errors.New("Android clipboard requires an authenticated owner and enrolled device")
 	}
-	if connectionID != "" && (guard == nil || !authenticated) {
+	if (connectionID != "" || protocol.BrowserDeviceFeature(method) != "") && (guard == nil || !authenticated) {
 		return nil, errors.New("workbench requires device authorization")
 	}
 	if guard != nil {
@@ -283,7 +295,7 @@ func (b *Broker) call(ctx context.Context, device, method string, raw json.RawMe
 		return nil, err
 	}
 	cancelBatch := func() {
-		if method != "computer_actions" && method != protocol.MethodAndroidClipboard {
+		if method != "computer_actions" && method != protocol.MethodAndroidClipboard && protocol.BrowserDeviceFeature(method) == "" {
 			return
 		}
 		p.stateMu.RLock()

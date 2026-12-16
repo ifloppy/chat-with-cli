@@ -37,6 +37,7 @@ const appJS = `
       "Use this stable URL in ChatGPT. OAuth grants access to this account, and each tool call selects an owned or explicitly shared device.": "在 ChatGPT 中使用这个固定地址。通过 OAuth 授权账户后，每次工具调用可选择你拥有或获准共享的设备。",
       "Remote workbench": "远程管理 / PTY",
       "Device name": "设备名称", "Device settings": "设备设置",
+      "Device tools": "设备工具",
       "Disable or revoke": "停用或永久撤销", "Enable or revoke": "启用或永久撤销", "Remove access": "移除访问权限",
       "Device details": "设备详情",
       "Device ID": "设备 ID",

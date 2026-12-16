@@ -91,6 +91,7 @@ var accountTemplate = template.Must(template.New("account").Funcs(template.FuncM
       <span class="device-toggle" data-i18n="Manage device">Manage device</span>
     </summary>
     <div class="device-action-list">
+      {{if and .ProofBound (not .Disabled)}}<a href="/account/device-tools/{{.ID}}" class="button outlined" data-i18n="Device tools">Device tools</a>{{end}}
       {{if .HostDesktop}}<a href="/account/host-desktop" class="button primary" data-host-desktop>当前桌面 · Live desktop</a>{{end}}
       {{if .HostTerminal}}<a href="/account/host-terminal" class="button primary" data-host-terminal>主机终端 · Host terminal</a>{{end}}
       <div class="device-editor">

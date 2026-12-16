@@ -350,7 +350,7 @@ func TestNewEngineRejectsUnusableLandlockConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	stateDir := filepath.Join(workspace, ".agent-state")
-	if _, err := newEngine([]string{workspace}, true, true, "landlock", false, false, false, "process", stateDir, "", nil, nil, 1); err == nil || !strings.Contains(err.Error(), "contains chat-with-cli private state") {
+	if _, err := newEngine([]string{workspace}, true, true, "landlock", false, false, false, "process", stateDir, "", nil, nil, 1, false); err == nil || !strings.Contains(err.Error(), "contains chat-with-cli private state") {
 		t.Fatalf("unusable Landlock configuration was accepted: %v", err)
 	}
 }

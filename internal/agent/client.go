@@ -413,7 +413,7 @@ func (c *Client) serve(parent context.Context, conn *websocket.Conn, socketToken
 			callCtx = workbenchCtx
 		}
 		cleanup := func() {}
-		if request.Method == "computer_actions" || request.Method == protocol.MethodAndroidClipboard {
+		if request.Method == "computer_actions" || request.Method == protocol.MethodAndroidClipboard || protocol.BrowserDeviceFeature(request.Method) != "" {
 			var stop context.CancelFunc
 			callCtx, stop = context.WithCancel(ctx)
 			if _, duplicate := batches.LoadOrStore(request.ID, stop); duplicate {
@@ -472,7 +472,15 @@ func (c *Client) sendCapabilities(ctx context.Context, conn *websocket.Conn, pri
 			features = append(features, protocol.OwnerShellMethod)
 		}
 	}
-	if c.clipboardEnrolled() && c.Engine.AndroidClipboardAvailable() {
+	if c.enrolledOAuthDevice() && c.AuthorizeRequest == nil {
+		if c.Engine.BrowserResourcesAvailable() {
+			features = append(features, protocol.FeatureBrowserResources)
+		}
+		if c.Engine.BrowserFilesAvailable() {
+			features = append(features, protocol.FeatureBrowserFiles)
+		}
+	}
+	if c.enrolledOAuthDevice() && c.Engine.AndroidClipboardAvailable() {
 		features = append(features, protocol.FeatureAndroidClipboard)
 	}
 	if c.Engine.AndroidComputerUse() {
@@ -499,7 +507,7 @@ func (c *Client) sendCapabilities(ctx context.Context, conn *websocket.Conn, pri
 	return conn.Write(ctx, websocket.MessageText, message)
 }
 
-func (c *Client) clipboardEnrolled() bool {
+func (c *Client) enrolledOAuthDevice() bool {
 	return c.Identity != nil && c.DeviceID == c.Identity.ID() && c.TokenProvider != nil && c.Token == ""
 }
 
@@ -525,10 +533,14 @@ func (c *Client) handle(ctx context.Context, request protocol.Request) protocol.
 	if method := protocol.WorkbenchMethod(request.Method); method.Valid() {
 		return c.handleWorkbench(ctx, method, request)
 	}
+	browser := protocol.BrowserDeviceFeature(request.Method) != ""
+	if browser && (!c.enrolledOAuthDevice() || c.AuthorizeRequest != nil) {
+		return protocol.Response{ID: request.ID, Error: "browser device tools unavailable in this Agent mode"}
+	}
 	if c.OnToolCall != nil {
 		args := request.Args
-		if request.Method == protocol.MethodAndroidClipboard {
-			args = nil // clipboard payload is never passed to observers or audit hooks
+		if request.Method == protocol.MethodAndroidClipboard || browser {
+			args = nil // clipboard payload and private browser paths never reach audit hooks
 		}
 		c.OnToolCall(ToolCall{Method: request.Method, Args: args})
 	}
@@ -541,7 +553,7 @@ func (c *Client) handle(ctx context.Context, request protocol.Request) protocol.
 			return protocol.Response{ID: request.ID, Error: err.Error()}
 		}
 	}
-	if request.Method == protocol.MethodAndroidClipboard && !c.clipboardEnrolled() {
+	if request.Method == protocol.MethodAndroidClipboard && !c.enrolledOAuthDevice() {
 		return protocol.Response{ID: request.ID, Error: "Android clipboard requires an enrolled OAuth Agent"}
 	}
 	value, err := c.Engine.Invoke(ctx, request.Method, request.Args)

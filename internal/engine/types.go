@@ -13,6 +13,7 @@ const (
 type Config struct {
 	Roots                []string
 	AllowFileWrite       bool
+	AllowBrowserFiles    bool
 	AllowExec            bool
 	ExecSandbox          string
 	AllowScreen          bool

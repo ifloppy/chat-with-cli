@@ -29,6 +29,11 @@ func (p workbenchPermit) method() protocol.WorkbenchMethod {
 // Only server-internal dispatch can create this context. Ordinary MCP tokens,
 // including the device owner's, never authorize a workbench method.
 func (s *Server) brokerCallAllowedLocked(ctx context.Context, userID, route, method string, now time.Time) bool {
+	if protocol.BrowserDeviceFeature(method) != "" {
+		p, ok := ctx.Value(browserDevicePermitKey{}).(browserDevicePermit)
+		return ok && p.server == s && p.owner == userID && p.route == route && p.method == method &&
+			s.browserDeviceOwnerLocked(p.handle, route, now) == userID
+	}
 	if method == protocol.OwnerDesktopMethod || method == protocol.HostDesktopMethod {
 		d, ok := ctx.Value(ownerDesktopKey{}).(ownerDesktopCall)
 		return ok && d.g != nil && d.g.s == s && d.g.challenge.Purpose == method && d.g.challenge.Route == route &&

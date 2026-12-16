@@ -16,6 +16,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"github.com/ifloppy/chat-with-cli/internal/mcpgateway"
+	"github.com/ifloppy/chat-with-cli/internal/protocol"
 )
 
 type Engine struct {
@@ -549,6 +550,18 @@ func (e *Engine) invoke(ctx context.Context, method string, raw json.RawMessage)
 	switch method {
 	case "mcp_servers_list", "mcp_tools_search", "mcp_tool_inspect", "mcp_tool_call", "mcp_server_manage":
 		return e.invokeGateway(ctx, method, raw)
+	case protocol.MethodBrowserResources:
+		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		return e.browserResources(probe)
+	case protocol.MethodBrowserFiles:
+		in, err := decode[protocol.BrowserFilesQuery](raw)
+		if err != nil {
+			return nil, err
+		}
+		browse, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		return e.browserFiles(browse, in)
 	case "system_info":
 		host, _ := os.Hostname()
 		return SystemInfoOutput{

@@ -193,3 +193,22 @@ legacy OS shell sandbox for that process; it does not change authentication,
 file tool path checks or OS administrator rights. Existing explicit Landlock
 and protected configurations remain supported temporarily, and configured
 starts continue honoring them. The interactive connect prompt defaults to ask.
+
+
+## Browser device tools
+
+Visit **My devices → Device tools** on the Relay. The page is available only
+to the owner of a signed, enrolled device; shared devices and legacy Agents
+do not inherit access. A compatible Linux or Termux Agent can sample CPU and
+memory without shell access. Some devices, notably Android versions with
+restricted kernel counters, may report one or both values as unavailable.
+
+Remote folder browsing is **off by default**. On a compatible device, use
+`cwc agent --allow-browser-files` with your existing options, or set
+`allow_browser_files = true` in the local `[agent]` configuration and restart
+the Agent. Browser device tools are unavailable in interactive ask mode. Use narrow, explicit `--root` directories; no new filesystem
+roots are granted. The browser only lists visible names, up to 200 entries
+per directory. It does not expose file contents, hidden paths or symlinks,
+and cannot upload, download, modify or delete files. Disable it in the local
+configuration and restart, or disable/revoke the device on the Relay to cut
+off access. Updating only the Relay does not update Agents.
