@@ -68,7 +68,8 @@ type Engine struct {
 
 const (
 	maxEngineMethodBytes = 128
-	maxEngineArgsBytes   = 8 << 20
+	// MaxToolArgsJSONBytes caps the encoded JSON tool arguments, independent of transport.
+	MaxToolArgsJSONBytes = 8 << 20
 )
 
 func New(cfg Config) (*Engine, error) {
@@ -530,7 +531,7 @@ func (e *Engine) Invoke(ctx context.Context, method string, raw json.RawMessage)
 	if len(method) == 0 || len(method) > maxEngineMethodBytes {
 		return nil, errors.New("method name is missing or too long")
 	}
-	if len(raw) > maxEngineArgsBytes {
+	if len(raw) > MaxToolArgsJSONBytes {
 		return nil, errors.New("request arguments are too large")
 	}
 	release, err := e.claimMutation(method, raw)

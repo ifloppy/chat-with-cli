@@ -93,3 +93,31 @@ cache or plan policy is fixed by descriptor changes alone.
 ChatGPT keeps a reviewed snapshot of an app's MCP actions. After changing app permissions/action controls or after the Relay changes its tool definitions, use **Refresh** / **Scan tools** in the app settings to pull the current action set. A successful OAuth login alone does not force the ChatGPT UI to replace its stored action snapshot.
 
 For Relay-side diagnosis, `server/discover` and `tools/list` returning HTTP 200 means action discovery succeeded; an Actions panel that updates only after Refresh is then a ChatGPT-side refresh/state issue rather than an MCP transport failure.
+
+## File tool byte budgets
+
+`fs_read` defaults to **65,536 bytes** per call, with an effective range
+of **1 to 262,144 bytes** on a stock Agent. Omitting `limit` or passing a
+non-positive number chooses the default; a larger value is clamped. Use
+`system_info.max_read_chunk_bytes` for the connected device and
+`next_offset` to continue. `offset` is a non-negative byte position and
+defaults to zero. Values beyond EOF are clamped; use values up to
+9,007,199,254,740,991 for exact JSON interoperability even though the
+Agent uses a signed 64-bit integer internally. The
+64 MiB snapshot-hash threshold is separate from the per-call read limit.
+
+`fs_write.content` is UTF-8 text. The MCP HTTP endpoint limits the
+**whole encoded JSON-RPC body** to **8,388,608 bytes (8 MiB)**; the Agent
+also limits the serialized tool arguments to that size. JSON syntax,
+escaping, path, selector and other fields count against their respective
+budgets. This is not a standalone content limit, a character limit or a
+guarantee that 8 MiB of text will fit. Paths also follow the device's own
+filesystem limits. `expected_sha256`, when supplied, is 64 hexadecimal
+digits after trimming whitespace. Use `fs_patch` for small code edits;
+resumable binary and directory transfer uses a separate design, not
+text or base64 embedded in repeated file writes.
+
+The MCP schema includes a standard offset minimum and numeric read
+default. CWC's `x-cwc-*` annotations describe effective read and
+encoded-byte budgets without changing the existing clamping or adding a
+new per-field write limit.

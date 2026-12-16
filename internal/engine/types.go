@@ -5,6 +5,7 @@ import "time"
 const (
 	// DefaultMaxReadChunkBytes bounds one fs_read/task_read response. It is
 	// deliberately independent from the limits used for hashing and patching.
+	DefaultFileReadBytes     = 64 * 1024
 	DefaultMaxReadChunkBytes = 256 * 1024
 	DefaultMaxHashBytes      = 64 << 20
 	DefaultMaxPatchBytes     = 16 << 20

@@ -189,7 +189,7 @@ func addTool[In, Out any](server *mcp.Server, caller Caller, name, description s
 		}
 		return nil, out, nil
 	}
-	tool := &mcp.Tool{Name: name, Title: toolTitle(name), Description: description, InputSchema: accountInputSchema[In](caller), Annotations: toolAnnotations(name)}
+	tool := &mcp.Tool{Name: name, Title: toolTitle(name), Description: description, InputSchema: fileToolInputSchema[In](caller, name), Annotations: toolAnnotations(name)}
 	mcp.AddTool(server, tool, handler)
 }
 
@@ -337,7 +337,7 @@ func addImageTool[In any](server *mcp.Server, caller Caller, name, description s
 		}
 		return &mcp.CallToolResult{Content: content}, meta, nil
 	}
-	tool := &mcp.Tool{Name: name, Title: toolTitle(name), Description: description, InputSchema: accountInputSchema[In](caller), Annotations: toolAnnotations(name)}
+	tool := &mcp.Tool{Name: name, Title: toolTitle(name), Description: description, InputSchema: fileToolInputSchema[In](caller, name), Annotations: toolAnnotations(name)}
 	mcp.AddTool(server, tool, handler)
 }
 
@@ -448,9 +448,9 @@ func New(caller Caller) *mcp.Server {
 		"Read recent bounded local audit metadata (time, method, duration, success) without request arguments or result contents.")
 
 	addTool[engine.FileReadInput, engine.FileReadOutput](server, caller, "fs_read",
-		"Read a bounded byte range from a regular file inside an allowed root. Use next_offset for large files. The byte chunk limit is independent from snapshot hashing: files within the hash limit return a complete sha256 even when only one chunk is returned; an empty sha256 means the file is above that limit.")
+		"Read a byte range from a regular file inside an allowed root (64 KiB by default; up to 256 KiB per call on stock Agents). Use next_offset to continue. The byte chunk limit is independent from snapshot hashing: files within the hash limit return a complete sha256 even when only one chunk is returned; an empty sha256 means the file is above that limit.")
 	addTool[engine.FileWriteInput, engine.Ack](server, caller, "fs_write",
-		"Rewrite or append a file inside an allowed root. Use rewrite for new files or intentional full-file replacement. Existing rewrite requires expected_sha256 from fs_read and uses an atomic compare-and-replace; prefer fs_patch for localized source-code edits. Existing append also requires a snapshot unless mode=append_unchecked or unsafe_allow_unchecked_append=true is explicitly selected for log-style writes.")
+		"Rewrite or append UTF-8 text inside an allowed root. CWC limits the complete encoded tool arguments and HTTP request body to 8 MiB each; actual content must be smaller because JSON overhead counts. Use rewrite for new files or intentional full-file replacement. Existing rewrite requires expected_sha256 from fs_read and uses an atomic compare-and-replace; prefer fs_patch for localized source-code edits. Existing append also requires a snapshot unless mode=append_unchecked or unsafe_allow_unchecked_append=true is explicitly selected for log-style writes.")
 	addTool[engine.FilePatchInput, engine.FilePatchOutput](server, caller, "fs_patch",
 		"Before modifying an existing file, call fs_read and use the returned SHA-256. Prefer fs_patch over full-file fs_write for small surgical code edits. The patch fails if the exact old_text match count differs or the file changed since it was read, including a change during final compare-and-replace. Binary files containing NUL bytes or invalid UTF-8 are rejected.")
 	addTool[engine.FileDeleteInput, engine.Ack](server, caller, "fs_delete",

@@ -385,7 +385,7 @@ func runServe(args []string) error {
 	server := mcpserver.New(mcpserver.LocalCaller{Engine: eng})
 	var handler http.Handler = mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true})
-	handler = maxRequestBody(8<<20, handler)
+	handler = maxRequestBody(mcpserver.MaxHTTPRequestBodyBytes, handler)
 	mux := http.NewServeMux()
 	if *token == "" {
 		// Unauthenticated direct MCP is an explicit loopback-only mode. Keep
@@ -988,7 +988,7 @@ func runRelay(args []string) error {
 		}
 		return mcpserver.New(relay.RemoteCaller{Broker: broker, Device: device})
 	}, relayStreamableHTTPOptions(*listen, *publicURL))
-	pathHandler = maxRequestBody(8<<20, pathHandler)
+	pathHandler = maxRequestBody(mcpserver.MaxHTTPRequestBodyBytes, pathHandler)
 	var legacyHandler http.Handler = mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		device := strings.TrimSpace(r.URL.Query().Get("device"))
 		if !protocol.ValidDeviceName(device) && !(strings.HasPrefix(device, "id/") && protocol.ValidDeviceID(strings.TrimPrefix(device, "id/"))) {
@@ -996,7 +996,7 @@ func runRelay(args []string) error {
 		}
 		return mcpserver.New(relay.RemoteCaller{Broker: broker, Device: device})
 	}, relayStreamableHTTPOptions(*listen, *publicURL))
-	legacyHandler = maxRequestBody(8<<20, legacyHandler)
+	legacyHandler = maxRequestBody(mcpserver.MaxHTTPRequestBodyBytes, legacyHandler)
 	// Discovery logging contains only RPC method, request path, and HTTP status.
 	// Keep it on by default so an empty ChatGPT Actions list is diagnosable;
 	// operators may explicitly disable it with CHAT_WITH_CLI_MCP_DIAGNOSTICS=0.
@@ -1056,7 +1056,7 @@ func runRelay(args []string) error {
 			userID, _ := authzctx.UserID(r.Context())
 			return mcpserver.New(relayAccountCaller{Broker: broker, OAuth: oauth, UserID: userID})
 		}, relayStreamableHTTPOptions(*listen, *publicURL))
-		accountHandler = maxRequestBody(8<<20, accountHandler)
+		accountHandler = maxRequestBody(mcpserver.MaxHTTPRequestBodyBytes, accountHandler)
 		if diagnosticsEnabled {
 			accountHandler = mcpDiagnosticHandler(accountHandler)
 		}

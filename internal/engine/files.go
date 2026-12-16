@@ -135,7 +135,7 @@ func (e *Engine) readFileContext(ctx context.Context, in FileReadInput) (FileRea
 	}
 	limit := in.Limit
 	if limit <= 0 {
-		limit = 64 * 1024
+		limit = DefaultFileReadBytes
 	}
 	if limit > e.cfg.MaxReadChunkBytes {
 		limit = e.cfg.MaxReadChunkBytes
